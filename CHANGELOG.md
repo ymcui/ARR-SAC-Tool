@@ -2,6 +2,18 @@
 
 All notable user-facing changes are documented here.
 
+## [2.12.0] - 2026-08-11
+
+### Added
+
+- Added a Best Paper column to the commitment-stage Recommendation page, showing Yes, No, or N/A from venue-provided recommendation posts.
+- Added SAC Recommendation analytics for recommendation and presentation-form distributions plus a full-width recommendation, meta-review, and overall-assessment relationship chart.
+
+### Changed
+
+- Kept recommendation categories in a stable strongest-to-weakest order and used outlined, distinct chart markers while preserving the selected venue colors.
+- Displayed presentation-form values at regular font weight in the Recommendation table.
+
 ## [2.11.0] - 2026-08-06
 
 ### Added

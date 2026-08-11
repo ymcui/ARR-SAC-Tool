@@ -2,7 +2,7 @@ import { createElement } from "react";
 import { render, screen, within } from "@testing-library/react";
 
 import AnalyticsPanel from "@/components/analytics-panel";
-import type { AnalyticsInfo, PaperRecord } from "@/lib/types";
+import type { AnalyticsInfo, PaperRecord, VenueStage } from "@/lib/types";
 
 const analyticsFixture: AnalyticsInfo = {
   overallAssessmentHistogram: [
@@ -32,6 +32,9 @@ const papersFixture: PaperRecord[] = [
     preprint: false,
     hasConfidential: false,
     issueReport: false,
+    recommendationPosted: true,
+    recommendation: "Possible Findings",
+    presentationForm: "Poster",
     reviewerConfidence: { average: null, values: [] },
     soundnessScore: { average: null, values: [] },
     excitementScore: { average: null, values: [] },
@@ -56,11 +59,14 @@ const papersFixture: PaperRecord[] = [
     preprint: false,
     hasConfidential: false,
     issueReport: false,
+    recommendationPosted: true,
+    recommendation: "Possible Findings",
+    presentationForm: "Either",
     reviewerConfidence: { average: 3, values: [3] },
     soundnessScore: { average: 3, values: [3] },
     excitementScore: { average: 3, values: [3] },
     overallAssessment: { average: 3, values: [3] },
-    metaReviewScore: null,
+    metaReviewScore: 3.5,
     metaReviewText: "",
     responseToMetaReview: "",
     forumUrl: "https://openreview.net/forum?id=paper2"
@@ -80,6 +86,9 @@ const papersFixture: PaperRecord[] = [
     preprint: false,
     hasConfidential: false,
     issueReport: false,
+    recommendationPosted: true,
+    recommendation: "Accept",
+    presentationForm: "Poster",
     reviewerConfidence: { average: 4, values: [4] },
     soundnessScore: { average: 4, values: [4] },
     excitementScore: { average: 4, values: [4] },
@@ -91,16 +100,68 @@ const papersFixture: PaperRecord[] = [
   }
 ];
 
+function renderAnalytics(
+  analytics = analyticsFixture,
+  papers = papersFixture,
+  venueStage: VenueStage = "Commitment Stage"
+) {
+  return render(createElement(AnalyticsPanel, { analytics, papers, venueStage }));
+}
+
 describe("AnalyticsPanel", () => {
   it("shows paper stats before secondary analytics", () => {
-    render(createElement(AnalyticsPanel, { analytics: analyticsFixture, papers: papersFixture }));
+    renderAnalytics();
 
     const paperStatsHeading = screen.getByRole("heading", { name: "Paper Stats" });
+    const recommendationHeading = screen.getByRole("heading", { name: "SAC Recommendation" });
     const analyticsHeading = screen.getByRole("heading", { name: "Analytics" });
 
-    expect(paperStatsHeading.compareDocumentPosition(analyticsHeading)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(paperStatsHeading.compareDocumentPosition(recommendationHeading)).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING
+    );
+    expect(recommendationHeading.compareDocumentPosition(analyticsHeading)).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING
+    );
     expect(screen.getByText("Paper type mix")).toBeInTheDocument();
     expect(screen.getByText("Completed reviews per paper")).toBeInTheDocument();
+    expect(screen.getByText("Recommendation distribution")).toBeInTheDocument();
+    const paperTypeBreakdown = screen.getByLabelText("Paper type breakdown");
+    const recommendationBreakdown = screen.getByLabelText("Recommendation breakdown");
+    expect(within(paperTypeBreakdown).getByText("2 (67%)")).toBeInTheDocument();
+    expect(within(paperTypeBreakdown).getByText("1 (33%)")).toBeInTheDocument();
+    expect(within(recommendationBreakdown).getByText("Possible Findings")).toBeInTheDocument();
+    expect(within(recommendationBreakdown).getByText("2 (67%)")).toBeInTheDocument();
+    expect(within(recommendationBreakdown).getByText("Accept")).toBeInTheDocument();
+    expect(within(recommendationBreakdown).getByText("1 (33%)")).toBeInTheDocument();
+    expect(
+      [...recommendationBreakdown.querySelectorAll(".paper-stats-legend-item")].map(
+        (item) => item.querySelectorAll("span")[1]?.textContent
+      )
+    ).toEqual(["Accept", "Possible Findings"]);
+    expect(screen.getByText("Presentation form distribution")).toBeInTheDocument();
+    const presentationFormBreakdown = screen.getByLabelText("Presentation form breakdown");
+    expect(within(presentationFormBreakdown).getByText("Poster")).toBeInTheDocument();
+    expect(within(presentationFormBreakdown).getByText("2 (67%)")).toBeInTheDocument();
+    expect(within(presentationFormBreakdown).getByText("Either")).toBeInTheDocument();
+    expect(within(presentationFormBreakdown).getByText("1 (33%)")).toBeInTheDocument();
+    const recommendationRelationshipHeading = screen.getByText(
+      "Recommendation by meta-review and overall assessment"
+    );
+    const recommendationRelationshipSurface = recommendationRelationshipHeading.closest(
+      ".chart-surface"
+    );
+    expect(recommendationRelationshipSurface).toHaveClass("recommendation-relationship-surface");
+    expect(recommendationRelationshipSurface?.querySelector(".chart-frame")).toHaveClass("tall");
+    const recommendationRelationshipSeries = within(
+      recommendationRelationshipSurface as HTMLElement
+    ).getByLabelText(
+      "Recommendation relationship series"
+    );
+    expect(within(recommendationRelationshipSeries).getByText("Accept")).toBeInTheDocument();
+    expect(
+      within(recommendationRelationshipSeries).getByText("Possible Findings")
+    ).toBeInTheDocument();
+    expect(screen.queryByLabelText("SAC recommendation placeholder")).not.toBeInTheDocument();
     const scoreDistributionHeading = screen.getByText("Overall and reviewer score distributions");
     const individualOverallHeading = screen.getByText("Individual overall scores");
     const scoreStatisticsHeading = screen.getByRole("heading", { name: "Score statistics" });
@@ -126,12 +187,10 @@ describe("AnalyticsPanel", () => {
     expect(within(screen.getByLabelText("Meta-review series")).queryByText("Confidence")).not.toBeInTheDocument();
     expect(screen.queryByLabelText("Paired score series")).not.toBeInTheDocument();
     expect(screen.getByText("0 reviews: 1 paper (33%)")).toBeInTheDocument();
-    expect(screen.getByText("2 (67%)")).toBeInTheDocument();
-    expect(screen.getByText("1 (33%)")).toBeInTheDocument();
   });
 
   it("shows min, max, average, and median for the four reviewer score series", () => {
-    render(createElement(AnalyticsPanel, { analytics: analyticsFixture, papers: papersFixture }));
+    renderAnalytics();
 
     const overallTable = screen.getByRole("table", { name: "Overall and excitement score statistics" });
     const reviewerTable = screen.getByRole("table", { name: "Soundness and confidence score statistics" });
@@ -171,7 +230,7 @@ describe("AnalyticsPanel", () => {
   });
 
   it("shows unavailable statistics when a score series has no values", () => {
-    render(createElement(AnalyticsPanel, { analytics: analyticsFixture, papers: [papersFixture[0]] }));
+    renderAnalytics(analyticsFixture, [papersFixture[0]]);
 
     const overallTable = screen.getByRole("table", { name: "Overall and excitement score statistics" });
     const overallRow = within(overallTable).getByRole("row", { name: /Overall/ });
@@ -182,6 +241,7 @@ describe("AnalyticsPanel", () => {
       "—",
       "—"
     ]);
+    expect(screen.getByText("No paired recommendation scores yet.")).toBeInTheDocument();
   });
 
   it("shows meta-review confidence only when meta-review confidence scores are available", () => {
@@ -189,7 +249,7 @@ describe("AnalyticsPanel", () => {
       paper.paperNumber === 3 ? { ...paper, metaReviewConfidence: { average: 4, values: [4] } } : paper
     );
 
-    render(createElement(AnalyticsPanel, { analytics: analyticsFixture, papers: papersWithMetaReviewConfidence }));
+    renderAnalytics(analyticsFixture, papersWithMetaReviewConfidence);
 
     expect(within(screen.getByLabelText("Meta-review series")).getByText("Confidence")).toBeInTheDocument();
   });
@@ -200,7 +260,7 @@ describe("AnalyticsPanel", () => {
       metaReviewDistribution: analyticsFixture.metaReviewDistribution.map((point) => ({ ...point, count: 0 }))
     };
 
-    render(createElement(AnalyticsPanel, { analytics: analyticsWithoutMetaReviews, papers: papersFixture }));
+    renderAnalytics(analyticsWithoutMetaReviews);
 
     expect(screen.getByText("No meta-review scores yet.")).toBeInTheDocument();
     expect(screen.queryByLabelText("Meta-review series")).not.toBeInTheDocument();
@@ -220,8 +280,108 @@ describe("AnalyticsPanel", () => {
       ]
     };
 
-    render(createElement(AnalyticsPanel, { analytics: analyticsWithPairedScores, papers: papersFixture }));
+    renderAnalytics(analyticsWithPairedScores);
 
     expect(within(screen.getByLabelText("Paired score series")).getByText("Paired scores")).toBeInTheDocument();
+  });
+
+  it("shows an empty recommendation state when no SAC recommendations are posted", () => {
+    const papersWithoutRecommendations = papersFixture.map((paper) => ({
+      ...paper,
+      recommendationPosted: false,
+      recommendation: ""
+    }));
+
+    renderAnalytics(analyticsFixture, papersWithoutRecommendations);
+
+    expect(screen.getByText("No SAC recommendations yet.")).toBeInTheDocument();
+    expect(screen.getByText("No paired recommendation scores yet.")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Recommendation breakdown")).not.toBeInTheDocument();
+  });
+
+  it("shows an empty presentation-form state when no forms are posted", () => {
+    const papersWithoutPresentationForms = papersFixture.map((paper) => ({
+      ...paper,
+      presentationForm: ""
+    }));
+
+    renderAnalytics(analyticsFixture, papersWithoutPresentationForms);
+
+    expect(screen.getByText("No presentation forms yet.")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Presentation form breakdown")).not.toBeInTheDocument();
+  });
+
+  it("uses paired Main and Findings colors with a light grey Reject", () => {
+    const recommendations = [
+      ["Definitely Main Conference", "#315fd6"],
+      ["Main Conference or Findings", "#75a7f0"],
+      ["Definitely Findings", "#d94f70"],
+      ["Possible Findings", "#e58a1f"],
+      ["Reject", "#9aa8bd"]
+    ] as const;
+    renderAnalytics(
+      analyticsFixture,
+      recommendations.map(([recommendation], index) => ({
+        ...papersFixture[2],
+        paperNumber: 100 + index,
+        paperId: `color-paper-${index}`,
+        paperTitle: `Color paper ${index}`,
+        recommendation
+      }))
+    );
+
+    const breakdown = screen.getByLabelText("Recommendation breakdown");
+    for (const [recommendation, color] of recommendations) {
+      const swatch = within(breakdown)
+        .getByText(recommendation)
+        .closest(".paper-stats-legend-item")
+        ?.querySelector(".paper-stats-swatch");
+      expect(swatch).toHaveStyle({ background: color });
+    }
+    expect(
+      [
+        ...screen
+          .getByLabelText("Recommendation relationship series")
+          .querySelectorAll(".recommendation-series-symbol")
+      ].map((symbol) => symbol.getAttribute("data-shape"))
+    ).toEqual(["circle", "diamond", "square", "triangle", "cross"]);
+  });
+
+  it("keeps recommendation severity order independent of category counts", () => {
+    const recommendationCounts = [
+      ["Definitely Main Conference", 5],
+      ["Main Conference or Findings", 4],
+      ["Definitely Findings", 3],
+      ["Possible Findings", 2],
+      ["Reject", 1]
+    ] as const;
+    let paperNumber = 200;
+    const papers = recommendationCounts.flatMap(([recommendation, count]) =>
+      Array.from({ length: count }, () => {
+        paperNumber += 1;
+        return {
+          ...papersFixture[2],
+          paperNumber,
+          paperId: `order-paper-${paperNumber}`,
+          paperTitle: `Order paper ${paperNumber}`,
+          recommendation
+        };
+      })
+    );
+
+    renderAnalytics(analyticsFixture, papers);
+
+    const breakdown = screen.getByLabelText("Recommendation breakdown");
+    expect(
+      [...breakdown.querySelectorAll(".paper-stats-legend-item")].map(
+        (item) => item.querySelectorAll("span")[1]?.textContent
+      )
+    ).toEqual(recommendationCounts.map(([recommendation]) => recommendation));
+  });
+
+  it("keeps SAC recommendation analytics out of ARR venues", () => {
+    renderAnalytics(analyticsFixture, papersFixture, "ARR Stage");
+
+    expect(screen.queryByRole("heading", { name: "SAC Recommendation" })).not.toBeInTheDocument();
   });
 });

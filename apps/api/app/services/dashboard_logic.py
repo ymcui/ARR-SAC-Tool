@@ -364,6 +364,17 @@ def _build_paper_record(submission: Dict[str, Any], area_chair: str) -> PaperRec
                 "Presentation",
             ],
         ),
+        bestPaperRecommended=_first_optional_content_bool(
+            commitment_content,
+            [
+                "best_paper_recommendation",
+                "Best Paper Recommendation",
+                "best paper recommendation",
+                "best_paper",
+                "Best Paper",
+                "best paper",
+            ],
+        ),
         reviewerConfidence=_score_summary(confidence_scores),
         soundnessScore=_score_summary(soundness_scores),
         excitementScore=_score_summary(excitement_scores),
@@ -811,6 +822,20 @@ def _first_content_bool(content: Dict[str, Any], keys: Iterable[str]) -> bool:
     return False
 
 
+def _first_optional_content_bool(
+    content: Dict[str, Any], keys: Iterable[str]
+) -> Optional[bool]:
+    for key in keys:
+        text = _content_text(content.get(key)).strip().lower()
+        if not text:
+            continue
+        if text in {"1", "y", "yes", "checked", "true"}:
+            return True
+        if text in {"0", "n", "no", "unchecked", "false"}:
+            return False
+    return None
+
+
 def _has_previous_url(content: Dict[str, Any]) -> bool:
     return bool(
         _first_content_text(
@@ -868,6 +893,8 @@ def _is_commitment_recommendation(reply: Dict[str, Any]) -> bool:
             "presentation",
             "presentation form",
             "presentation format",
+            "best paper",
+            "best paper recommendation",
         }
     )
 

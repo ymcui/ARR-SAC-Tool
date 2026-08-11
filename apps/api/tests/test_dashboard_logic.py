@@ -146,6 +146,7 @@ def test_commitment_stage_venue_level_area_chair_reader_is_in_scope() -> None:
                                 "value": "3: Moderate confidence: I understand the main contributions."
                             },
                             "presentation_form": {"value": "Poster"},
+                            "best_paper_recommendation": {"value": "No"},
                         },
                         "signatures": [
                             "aclweb.org/ACL/2026/Conference/Commitment42/Area_Chair_1"
@@ -169,6 +170,7 @@ def test_commitment_stage_venue_level_area_chair_reader_is_in_scope() -> None:
     assert response.papers[0].recommendation == "Possible Findings"
     assert response.papers[0].recommendationConfidence == 3.0
     assert response.papers[0].presentationForm == "Poster"
+    assert response.papers[0].bestPaperRecommended is False
 
 
 def test_commitment_recommendation_uses_latest_post_and_venue_field_aliases() -> None:
@@ -201,6 +203,7 @@ def test_commitment_recommendation_uses_latest_post_and_venue_field_aliases() ->
                             "Recommendation": {"value": "Findings"},
                             "Recommendation Confidence": {"value": "4: High confidence"},
                             "Presentation Form": {"value": "Either"},
+                            "Best Paper Recommendation": {"value": "Yes"},
                         },
                         "tmdate": 0,
                         "mdate": 0,
@@ -219,6 +222,7 @@ def test_commitment_recommendation_uses_latest_post_and_venue_field_aliases() ->
     assert response.papers[0].recommendation == "Findings"
     assert response.papers[0].recommendationConfidence == 4.0
     assert response.papers[0].presentationForm == "Either"
+    assert response.papers[0].bestPaperRecommended is True
 
 
 def test_assignment_group_scope_keeps_public_readable_arr_submission() -> None:
@@ -305,6 +309,7 @@ def test_meta_review_fallback_fields_are_supported() -> None:
     assert response.papers[0].metaReviewConfidence.average == 4.0
     assert response.papers[0].metaReviewConfidence.values == [4.0]
     assert response.papers[0].recommendationPosted is False
+    assert response.papers[0].bestPaperRecommended is None
 
 
 def test_empty_comments_produce_empty_comment_groups() -> None:

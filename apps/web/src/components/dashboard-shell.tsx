@@ -1087,7 +1087,11 @@ export function DashboardShell({ configuredApiOrigin }: { configuredApiOrigin?: 
                   />
                 ) : null}
                 {selectedTab === "analytics" ? (
-                  <AnalyticsPanel analytics={loadedDashboard.analytics} papers={loadedDashboard.papers} />
+                  <AnalyticsPanel
+                    analytics={loadedDashboard.analytics}
+                    papers={loadedDashboard.papers}
+                    venueStage={loadedDashboard.venue.stage}
+                  />
                 ) : null}
               </div>
             </>

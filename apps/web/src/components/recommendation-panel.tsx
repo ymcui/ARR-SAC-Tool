@@ -2,6 +2,7 @@
 
 import { useDeferredValue, useMemo, useState } from "react";
 
+import { TableBooleanIcon } from "@/components/table-boolean-icon";
 import { formatScore, joinClasses } from "@/lib/format";
 import type { PaperRecord } from "@/lib/types";
 
@@ -17,7 +18,8 @@ type SortColumn =
   | "overallAssessment"
   | "recommendation"
   | "recommendationConfidence"
-  | "presentationForm";
+  | "presentationForm"
+  | "bestPaperRecommended";
 
 type SortDirection = "asc" | "desc";
 
@@ -34,7 +36,8 @@ const SORT_DEFINITIONS: SortDefinition[] = [
   { column: "overallAssessment", label: "Overall", defaultDirection: "desc" },
   { column: "recommendationConfidence", label: "Confidence", defaultDirection: "desc" },
   { column: "recommendation", label: "Recommendation", defaultDirection: "asc" },
-  { column: "presentationForm", label: "Presentation Form", defaultDirection: "asc" }
+  { column: "presentationForm", label: "Presentation Form", defaultDirection: "asc" },
+  { column: "bestPaperRecommended", label: "Best Paper", defaultDirection: "desc" }
 ];
 
 function recommendationColumnClass(column: SortColumn, emphasizePriority = false) {
@@ -102,6 +105,25 @@ function compareOptionalText(
   return direction === "asc" ? comparison : -comparison;
 }
 
+function compareNullableBoolean(
+  left: boolean | null | undefined,
+  right: boolean | null | undefined,
+  direction: SortDirection
+) {
+  if (left == null && right == null) {
+    return 0;
+  }
+  if (left == null) {
+    return 1;
+  }
+  if (right == null) {
+    return -1;
+  }
+
+  const comparison = Number(left) - Number(right);
+  return direction === "asc" ? comparison : -comparison;
+}
+
 function headerAriaSort(
   column: SortColumn,
   sortColumn: SortColumn,
@@ -142,7 +164,8 @@ export function RecommendationPanel({
             paper.recommendationConfidence == null
               ? ""
               : String(paper.recommendationConfidence),
-            paper.presentationForm
+            paper.presentationForm,
+            paper.bestPaperRecommended == null ? "" : paper.bestPaperRecommended ? "yes" : "no"
           ].some((value) => (value ?? "").toLowerCase().includes(deferredSearch));
         })
         .sort((left, right) => {
@@ -192,6 +215,13 @@ export function RecommendationPanel({
                 sortDirection
               );
               break;
+            case "bestPaperRecommended":
+              comparison = compareNullableBoolean(
+                left.bestPaperRecommended,
+                right.bestPaperRecommended,
+                sortDirection
+              );
+              break;
           }
 
           return comparison || left.paperNumber - right.paperNumber;
@@ -227,7 +257,7 @@ export function RecommendationPanel({
             <input
               aria-label="Search recommendations"
               onChange={(event) => setSearch(event.target.value)}
-              placeholder="Search paper, type, recommendation, or form"
+              placeholder="Search paper, type, recommendation, form, or best paper"
               value={search}
             />
           </div>
@@ -335,6 +365,19 @@ export function RecommendationPanel({
                     <span className={joinClasses("presentation-form-value", !presentationForm && "empty")}>
                       {presentationForm || "N/A"}
                     </span>
+                  </td>
+                  <td
+                    className={recommendationColumnClass("bestPaperRecommended")}
+                    data-column="bestPaperRecommended"
+                  >
+                    {paper.bestPaperRecommended == null ? (
+                      <span className="best-paper-value empty">N/A</span>
+                    ) : (
+                      <TableBooleanIcon
+                        label="Best paper recommendation"
+                        value={paper.bestPaperRecommended}
+                      />
+                    )}
                   </td>
                 </tr>
               );

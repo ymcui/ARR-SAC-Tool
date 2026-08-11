@@ -1522,7 +1522,7 @@ select {
 }
 
 .recommendation-table {
-  min-width: 1040px;
+  min-width: 1120px;
 }
 
 .recommendation-paper-link {
@@ -1550,12 +1550,13 @@ select {
   display: block;
   min-width: 8rem;
   color: var(--ink);
-  font-weight: 600;
+  font-weight: 400;
   line-height: 1.4;
 }
 
 .recommendation-value.empty,
-.presentation-form-value.empty {
+.presentation-form-value.empty,
+.best-paper-value.empty {
   color: var(--muted);
   font-weight: 500;
 }
@@ -2163,6 +2164,29 @@ select {
   height: 420px;
 }
 
+.recommendation-scatter-tooltip {
+  display: grid;
+  gap: 0.3rem;
+  max-width: 21rem;
+  padding: 0.72rem 0.82rem;
+  border: 1px solid var(--line);
+  border-radius: 0.9rem;
+  background: rgba(255, 255, 255, 0.96);
+  box-shadow: var(--shadow-soft);
+  color: var(--muted);
+  font-size: 0.86rem;
+  line-height: 1.35;
+}
+
+.recommendation-scatter-tooltip strong {
+  color: var(--ink);
+  font-size: 0.9rem;
+}
+
+.recommendation-relationship-surface {
+  grid-column: 1 / -1;
+}
+
 .paper-type-chart-body {
   display: grid;
   grid-template-columns: minmax(17rem, 1fr) minmax(12.5rem, max-content);
@@ -2206,6 +2230,14 @@ select {
   height: 0.72rem;
   flex: 0 0 auto;
   border-radius: 999px;
+}
+
+.recommendation-series-symbol {
+  display: block;
+  width: 0.82rem;
+  height: 0.82rem;
+  flex: 0 0 auto;
+  overflow: visible;
 }
 
 .score-series-legend {

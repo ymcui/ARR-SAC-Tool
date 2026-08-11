@@ -918,6 +918,7 @@ def test_gateway_loads_commitment_entries_from_linked_forums() -> None:
                                     "recommendation": {"value": "Possible Findings"},
                                     "confidence": {"value": "3: Moderate confidence"},
                                     "presentation_form": {"value": "Poster"},
+                                    "best_paper_recommendation": {"value": "No"},
                                 },
                                 tcdate=1712188800000,
                             )
@@ -982,6 +983,10 @@ def test_gateway_loads_commitment_entries_from_linked_forums() -> None:
     assert submission["commitment_replies"][0]["content"]["recommendation"]["value"] == "Possible Findings"
     assert submission["commitment_replies"][0]["content"]["confidence"]["value"] == "3: Moderate confidence"
     assert submission["commitment_replies"][0]["content"]["presentation_form"]["value"] == "Poster"
+    assert (
+        submission["commitment_replies"][0]["content"]["best_paper_recommendation"]["value"]
+        == "No"
+    )
 
 
 def test_gateway_loads_forty_direct_commitments_without_venue_wide_assignment_queries() -> None:

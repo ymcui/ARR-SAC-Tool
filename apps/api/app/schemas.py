@@ -61,6 +61,7 @@ class PaperRecord(BaseModel):
     recommendation: str = ""
     recommendationConfidence: Optional[float] = None
     presentationForm: str = ""
+    bestPaperRecommended: Optional[bool] = None
     reviewerConfidence: ScoreSummary = Field(default_factory=ScoreSummary)
     soundnessScore: ScoreSummary = Field(default_factory=ScoreSummary)
     excitementScore: ScoreSummary = Field(default_factory=ScoreSummary)

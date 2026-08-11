@@ -25,6 +25,7 @@ const papersFixture: PaperRecord[] = [
     recommendation: "Possible Findings",
     recommendationConfidence: 3,
     presentationForm: "Poster",
+    bestPaperRecommended: false,
     reviewerConfidence: { average: 4, values: [4] },
     soundnessScore: { average: 4, values: [4] },
     excitementScore: { average: 3, values: [3] },
@@ -53,6 +54,7 @@ const papersFixture: PaperRecord[] = [
     recommendation: "Accept",
     recommendationConfidence: 4,
     presentationForm: "Either",
+    bestPaperRecommended: true,
     reviewerConfidence: { average: 3, values: [3] },
     soundnessScore: { average: 3, values: [3] },
     excitementScore: { average: 3, values: [3] },
@@ -81,6 +83,7 @@ const papersFixture: PaperRecord[] = [
     recommendation: "",
     recommendationConfidence: null,
     presentationForm: "",
+    bestPaperRecommended: null,
     reviewerConfidence: { average: 3, values: [3] },
     soundnessScore: { average: 3, values: [3] },
     excitementScore: { average: 3, values: [3] },
@@ -114,11 +117,18 @@ describe("RecommendationPanel", () => {
       "Overall",
       "Confidence",
       "Recommendation",
-      "Presentation Form"
+      "Presentation Form",
+      "Best Paper"
     ]);
     expect(within(table).getByText("Possible Findings")).toBeInTheDocument();
     expect(within(table).getByText("Poster")).toBeInTheDocument();
     expect(within(table).getByText("Either")).toBeInTheDocument();
+    expect(
+      within(table).getByRole("img", { name: "Best paper recommendation: Yes" })
+    ).toBeInTheDocument();
+    expect(
+      within(table).getByRole("img", { name: "Best paper recommendation: No" })
+    ).toBeInTheDocument();
     expect(within(table).queryByText("Not posted")).not.toBeInTheDocument();
     expect(within(table).queryByText("Not specified")).not.toBeInTheDocument();
     expect(within(table).getAllByText("N/A").length).toBeGreaterThanOrEqual(4);
@@ -148,6 +158,17 @@ describe("RecommendationPanel", () => {
     expect(paperOrder()).toEqual([88, 42, 107]);
 
     await user.click(screen.getByRole("button", { name: "Confidence" }));
+    expect(paperOrder()).toEqual([42, 88, 107]);
+  });
+
+  it("sorts best-paper recommendations with missing values last", async () => {
+    render(createElement(RecommendationPanel, { papers: papersFixture }));
+    const user = userEvent.setup();
+
+    await user.click(screen.getByRole("button", { name: "Best Paper" }));
+    expect(paperOrder()).toEqual([88, 42, 107]);
+
+    await user.click(screen.getByRole("button", { name: "Best Paper" }));
     expect(paperOrder()).toEqual([42, 88, 107]);
   });
 });

@@ -51,6 +51,7 @@ export type PaperRecord = {
   recommendation?: string;
   recommendationConfidence?: number | null;
   presentationForm?: string;
+  bestPaperRecommended?: boolean | null;
   reviewerConfidence: ScoreSummary;
   soundnessScore: ScoreSummary;
   excitementScore: ScoreSummary;
