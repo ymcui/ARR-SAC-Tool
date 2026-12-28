@@ -1,13 +1,17 @@
 # ARR SAC Tool
 
-A local dashboard for ACL Rolling Review and ACL commitment-stage Senior Area Chairs.
+A dashboard for Senior Area Chairs (SACs) during ACL Rolling Review (ARR) and the commitment stage of supported conferences. By default, it runs on your own computer.
 
-SAC Monitor helps you load your assigned OpenReview venue, inspect paper status, read comments, review score distributions, and export commitment-stage papers to Excel for offline ranking. It runs on your own machine and uses your OpenReview login only for the current local session.
+💻 What You Can Monitor:
+- Per-paper status, scores, comments, and analytics
+- ARR-stage area chair (AC) status, meta-review management
+- Delay notifications and emergency declarations in **Alerts**
+- Confidential comments and issue reports about reviews and meta-reviews in **Comments**
+- Commitment-stage ranking fields, including XLSX export for offline SAC ranking
 
 ![banner](./assets/banner.jpg)
 
 > [!NOTE]
-> - **[NEW] For EMNLP 2026, you may hit "rate limit" when loading the venue multiple times. Please export to xlsx and avoid reloading in a short period of time.**
 > - Use the latest code when available (an icon will show if there are updates) to get the latest features and bug fixes.
 > - For detailed changelog, please check [CHANGELOG.md](./CHANGELOG.md).
 
@@ -25,85 +29,77 @@ SAC Monitor helps you load your assigned OpenReview venue, inspect paper status,
 - aclweb.org/ACL/2026/Conference
 - **EMNLP/2026/Conference**
 
+> [!NOTE]
+> The tool may also work for other venues not listed above. Give it a try.
+
 ## Requirements
 
-Before running the dashboard, make sure you have:
-
-- An OpenReview account with SAC access to the venue you want to inspect
-- Node.js with `npm`
-- Python 3.9 or newer
-
-If you do not already have Node.js and `npm`, install Node.js from [nodejs.org](https://nodejs.org/). The `npm` command is included with the standard Node.js installer.
+- An OpenReview account with the appropriate role for your venue
+- [Node.js](https://nodejs.org/) 20.19.0 or newer, which includes `npm`
+- [Python](https://www.python.org/downloads/) 3.9 or newer
+- [Git](https://git-scm.com/downloads) to download and update the dashboard
 
 ## Installation
 
-1. Clone this repository to your local machine:
+Already installed? [Start the dashboard](#start-the-dashboard). If you previously skipped the build step, follow the [update instructions](#update-the-dashboard) once.
+
+For your first installation, open a terminal and run these commands to download and build the dashboard.
 
 ```bash
 git clone https://github.com/ymcui/ARR-SAC-Tool.git
-```
-
-2. Go into the cloned directory:
-```bash
 cd ARR-SAC-Tool
 npm install
+npm run build
 ```
 
-You only need to run `npm install` once after downloading the repository, or again later if the project dependencies change (not often).
+## Start the Dashboard
 
-3. (Optional) How to update the dashboard to the latest version?
+Each time you want to use the dashboard, run this command in the `ARR-SAC-Tool` folder.
 
-Stop the dashboard with `Ctrl+C`, then run from the project directory:
+```bash
+npm start
+```
+
+1. The first launch may take a few minutes while the dashboard creates a local Python environment (`.venv`) and installs the required packages automatically.
+
+2. Keep the terminal open. Once the dashboard is ready, open [http://127.0.0.1:8000](http://127.0.0.1:8000) in your browser and sign in with your OpenReview email and password.
+
+3. To stop the dashboard, press `Ctrl+C` in the terminal.
+
+## Update the Dashboard
+
+I recommend using the latest version to get new features and fixes. Stop the dashboard if it is running. Then run these commands in the `ARR-SAC-Tool` folder to download, build, and start the latest version.
 
 ```bash
 git pull
 npm install
+npm run build
+npm start
 ```
-
-## Start The Dashboard
-
-1. Run `npm run dev`
-2. Open [http://127.0.0.1:8000](http://127.0.0.1:8000)
-3. Sign in with your OpenReview email and password
-4. Enter a venue ID and click **Load venue**
-
-ARR example:
-
-`aclweb.org/ACL/ARR/2026/March`
-
-Commitment-stage example:
-
-`aclweb.org/ACL/2026/Conference`
-
-The first `npm run dev` creates a local Python environment in `.venv` and installs the backend requirements automatically. Later launches should be faster.
-
-## What You Can Monitor
-
-- ARR review-stage venues, shown as **ARR Stage**
-- Commitment-stage conference venues, shown as **Commitment Stage**
-- Per-paper status, scores, comments, and analytics
-- ARR-stage AC rollups
-- Commitment-stage ranking fields, including XLSX export for offline SAC ranking
-
-The venue textbox remembers recently loaded valid venue IDs, so you do not need to retype common venues each time.
 
 ## Usage for ARR Stage
 
-As indicated above, Open [http://127.0.0.1:8000](http://127.0.0.1:8000) in your browser first, then sign in with your OpenReview email and password. Enter your venue ID and click **Load venue**. The dashboard will load the venue data and display it in the corresponding section.
+After you sign in, the dashboard checks your OpenReview groups for eligible venues. A single match opens automatically. If you see several venues, select your review cycle under **ARR Stage**.
+
+If your venue is missing or the lookup fails, select **Enter venue ID manually**, enter the ID, and click **Load venue**. To switch venues later, click your name in the top right.
+
+<details> <summary>How to find Venue ID?</summary>
 
 The venue ID is the part of the OpenReview URL after `https://openreview.net/group?id=`. For example, for the ARR March 2026 venue, the URL is: `https://openreview.net/group?id=aclweb.org/ACL/ARR/2026/March`, so the venue ID is `aclweb.org/ACL/ARR/2026/March`.
 
+</details>
+
 <p align="center">
     <br>
-    <img src="./assets/1-login.png" width="600"/>
+    <img src="./assets/2-venue.png" width="600"/>
     <br>
 </p>
 
 ### Page: Papers
 
-The `Paper` page will show all papers in the ARR review stage. Clicking on a paper will show its details.
+**Papers** lists the papers assigned to you for the selected ARR cycle. Click a paper to see its details.
 
-The top part also shows how many papers are ready for rebuttal (i.e., at least three reviews have been submitted) and how many missing reviews.
+The summary shows how many papers have at least three reviews (**Ready for rebuttal**) and how many more reviews are needed to reach that threshold (**Missing reviews**). Both counts reflect the current search.
 
 <p align="center">
     <br>
@@ -111,9 +107,9 @@ The top part also shows how many papers are ready for rebuttal (i.e., at least t
     <br>
 </p>
 
-### Page: AC Dashboard
+### Page: Area Chairs
 
-In `AC Dashboard`, you can check each AC's assigned papers and their review status, which is useful to check review/meta-review progress.
+Use **Area Chairs** to track review and meta-review progress for each AC.
 
 <p align="center">
     <br>
@@ -121,7 +117,7 @@ In `AC Dashboard`, you can check each AC's assigned papers and their review stat
     <br>
 </p>
 
-Clicking on an AC will show the papers assigned to that AC and their review status. There is also a button to copy AC's email address for easy communication, which is especially useful for SACs to contact ACs personally (as some people may not receive notifications from OpenReview).
+Click an AC to see their assigned papers and the status of each one. Use **Copy email** to copy their email address when available.
 
 <p align="center">
     <br>
@@ -129,9 +125,9 @@ Clicking on an AC will show the papers assigned to that AC and their review stat
     <br>
 </p>
 
-### Page: Alerts (New)
+### Page: Alerts
 
-In `Alerts`, you can check critical alerts that need to draw SAC attention, such as `delay notifications`, `emergency declarations`, etc. This is helpful in late review chasing period, to see whether new reviewers are assigned to replace the missing reviewers.
+**Alerts** shows delay notifications and emergency declarations alongside each paper's review count. Click a paper to read the alert and any replies.
 
 <p align="center">
     <br>
@@ -139,13 +135,9 @@ In `Alerts`, you can check critical alerts that need to draw SAC attention, such
     <br>
 </p>
 
-
-
 ### Page: Comments
 
-In `Comments`, you can check critical comments that need to draw SAC attention, such as author-editor confidential comments, review issue reports, etc.
-
-Clicking a comment will show its content, and you can also click the "View on OpenReview" link to open the comment in the original OpenReview page to get better context.
+**Comments** includes confidential author–editor comments and issue reports about reviews and meta-reviews. Click a paper to expand the discussion. Select **View on OpenReview** to open a specific post in its original thread.
 
 <p align="center">
     <br>
@@ -165,9 +157,9 @@ In `Analytics`, you can view various metrics and visualizations related to the p
 
 ## Usage for Commitment Stage
 
-Similar to the ARR stage, you can load a commitment-stage venue and check the papers assigned to you. The `Commitment Stage` section will show the papers in the commitment stage.
+Choose a conference under **Commitment Stage**, then open **Papers** to see your assignments. Some conferences list ARR SACs as ACs in OpenReview, so the venue card may show **AC**.
 
-The main goal of commitment stage for SACs is to rank the papers and give a recommendation on whether to accept or reject. You can click the "Export to Excel" button to export the papers assigned to you into an Excel file, which contains most of the information you need for ranking, such as paper scores, meta-reviews, etc.
+To rank papers offline, click **Export XLSX** on the **Papers** page. The workbook includes review scores, available meta-reviews, and blank fields for your rankings and recommendations.
 
 <p align="center">
     <br>
@@ -178,50 +170,60 @@ The main goal of commitment stage for SACs is to rank the papers and give a reco
 > [!CAUTION]
 >  Please do not solely rely on the exported Excel file for ranking, as it may not contain all the information you need (like detailed reviews, etc.). Always check the original OpenReview page for each paper to get the full context before making your final decision.
 
-## Running In Colab
+## Running In Colab (not recommended)
 
-You can check this notebook, which contains step-by-step instructions to run the dashboard in Colab: [ARR SAC Tool in Colab](https://colab.research.google.com/drive/1b-jFIEwWNPZVPwTS_FL8iQoVe4ijj6TL?usp=sharing).
+For everyday use, we recommend running the dashboard locally. For temporary access, use the [ARR SAC Tool in Colab notebook](https://colab.research.google.com/drive/1b-jFIEwWNPZVPwTS_FL8iQoVe4ijj6TL?usp=sharing) or follow the steps below in a fresh Colab runtime that meets the [Node.js requirement](#requirements). Run each block in a separate cell.
 
-**Colab is not the ideal home for this dashboard**, because the app is designed as a local web dashboard with a Next.js frontend and a FastAPI backend. It can run there for temporary use, though, as long as you expose only the web port and let Next proxy API requests to the backend.
+First, clone the repository and open its folder.
 
-In a Colab notebook, after cloning the repository:
-
-```bash
-%cd arr_sac_tool
-!npm install
+```python
+!git clone https://github.com/ymcui/ARR-SAC-Tool.git
+%cd ARR-SAC-Tool
 ```
 
-Build the web app, then start the production servers with the web server bound to all interfaces:
+Next, install the dependencies, build the dashboard, and start it in the background. Wait for `Dashboard ready` before running the next cell.
 
 ```bash
-!ARR_SAC_USE_SYSTEM_PYTHON=1 ARR_SAC_API_PYTHON=python3 npm run build
-!ARR_SAC_USE_SYSTEM_PYTHON=1 ARR_SAC_API_PYTHON=python3 ARR_SAC_WEB_HOST=0.0.0.0 npm run start
+%%bash
+set -e
+npm install
+npm run build
+nohup env ARR_SAC_USE_SYSTEM_PYTHON=1 ARR_SAC_API_PYTHON=python3 \
+  npm start </dev/null >/tmp/arr-sac-tool.log 2>&1 &
+
+for i in {1..60}; do
+  if curl -fs http://127.0.0.1:8000/api/health >/dev/null; then
+    echo "Dashboard ready"
+    exit 0
+  fi
+  sleep 1
+done
+echo "Dashboard startup timed out. Check /tmp/arr-sac-tool.log." >&2
+tail -n 50 /tmp/arr-sac-tool.log >&2
+exit 1
 ```
 
-Expose port `8000` with a temporary Cloudflare tunnel:
+Finally, open a temporary Cloudflare tunnel to the web server on port `8000`. The web server forwards API requests to the backend on port `8001`.
 
 ```bash
-!wget -q https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -O cloudflared
-!chmod +x cloudflared
-!./cloudflared tunnel --url http://127.0.0.1:8000
+%%bash
+set -e
+wget -q https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -O cloudflared
+chmod +x cloudflared
+./cloudflared tunnel --url http://127.0.0.1:8000
 ```
 
-Open the `https://....trycloudflare.com` URL printed by `cloudflared`. Keep both the `npm run start` cell and the tunnel cell running while you use the dashboard. The backend remains private inside the Colab runtime on port `8001`; browser requests go through the frontend's `/api` proxy.
+Open the `trycloudflare.com` URL shown in the output. Keep the tunnel cell running while you use the dashboard.
 
 > [!CAUTION]
-> Treat the tunnel URL as private. Do not share it, and stop the tunnel cell when you are done.
+> Anyone with the tunnel URL can reach the dashboard. Keep the URL private. When you finish, sign out and stop the tunnel cell to close public access. The dashboard continues running in the background until you stop it or the runtime shuts down.
 
 ## Privacy
 
-- Your OpenReview credentials are sent only to the local backend running on your machine.
-- Credentials are not written to disk by this app.
-- Loaded dashboard data is cached in memory for faster refreshes during the current local run.
-
+- The dashboard backend sends your email and password to OpenReview to sign you in. The app does not save your password to disk.
+- By default, the backend runs on your computer. With the Colab setup above, your login and dashboard requests pass through the Cloudflare tunnel to the backend in your Colab runtime.
+- The backend caches dashboard data in memory. Your browser remembers recent venue IDs separately for each OpenReview profile.
 
 ## Feedback
 
 As ARR and *ACL conferences are making updates to processes and tools, the provided tools may not fully adapt to any ARR cycle or commitment stage. If you encounter any issues or have suggestions for improvement, please feel free to open an issue in this repository.
-
-## Miscellaneous
-
-I would not call myself as a veteran senior area chair for ARR, but I am grateful that ACL 2026 recognized me as an ["Outstanding Senior Area Chair"](https://2026.aclweb.org/program/outstanding_sacs/). I hope this tool can help other SACs to manage their workload more efficiently and effectively.

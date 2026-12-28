@@ -7,6 +7,10 @@ import { AccountMenu } from "@/components/account-menu";
 const baseProps = {
   viewer: { id: "~Test_SAC1", fullname: "Test SAC" },
   venueId: "aclweb.org/ACL/ARR/2026/March",
+  venues: [
+    { venueId: "aclweb.org/ACL/ARR/2026/March", name: "ARR 2026 March", stage: "ARR Stage" as const, role: "SAC" as const },
+    { venueId: "EMNLP/2026/Conference", name: "EMNLP 2026", stage: "Commitment Stage" as const, role: "AC" as const }
+  ],
   recentVenueIds: [],
   isBusy: false,
   isLoadingDashboard: false,
@@ -28,24 +32,52 @@ describe("AccountMenu", () => {
     expect(screen.queryByLabelText("Venue ID")).not.toBeInTheDocument();
 
     await user.click(trigger);
+    expect(screen.getByRole("button", { name: "Load / Refresh" })).toHaveFocus();
+    expect(screen.queryByLabelText("Venue ID")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Enter venue ID manually" }));
     const input = screen.getByLabelText("Venue ID");
     expect(input).toHaveFocus();
-    expect(screen.getByRole("button", { name: "How to find the venue ID" })).toBeInTheDocument();
+    const helpButton = screen.getByRole("button", { name: "How to find the venue ID" });
+    const tooltip = screen.getByRole("tooltip");
+    expect(helpButton).toHaveAttribute("aria-describedby", tooltip.id);
+    expect(tooltip).toHaveTextContent("https://openreview.net/group?id=");
+    expect(tooltip).toHaveTextContent("aclweb.org/ACL/ARR/2026/March");
     expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Load / Refresh" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Logout" })).toBeInTheDocument();
 
     await user.clear(input);
     await user.type(input, " aclweb.org/ACL/2026/Conference ");
-    await user.click(screen.getByRole("button", { name: "Load / Refresh" }));
+    await user.click(screen.getByRole("button", { name: "Load venue" }));
 
     expect(onLoadOrRefresh).toHaveBeenCalledWith("aclweb.org/ACL/2026/Conference");
     expect(trigger).toHaveAttribute("aria-expanded", "false");
 
     await user.click(trigger);
+    await user.click(screen.getByRole("button", { name: "Enter venue ID manually" }));
     await user.click(screen.getByLabelText("Venue ID"));
     await user.click(screen.getByRole("button", { name: "Logout" }));
     expect(onLogout).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    { active: baseProps.venues[0], target: baseProps.venues[1] },
+    { active: baseProps.venues[1], target: baseProps.venues[0] }
+  ])("puts the current stage first and switches from $active.name by card", async ({ active, target }) => {
+    const onLoadOrRefresh = vi.fn();
+    render(<AccountMenu {...baseProps} venueId={active.venueId} onLoadOrRefresh={onLoadOrRefresh} />);
+    const user = userEvent.setup();
+    const trigger = screen.getByRole("button", { name: "Test SAC" });
+    await user.click(trigger);
+    const groups = screen.getAllByRole("region");
+    expect(groups[0]).toHaveAccessibleName(active.stage);
+    expect(groups[1]).toHaveAccessibleName(target.stage);
+    const current = screen.getByRole("button", { name: new RegExp(active.name) });
+    expect(current).toHaveAttribute("aria-current", "true");
+    expect(current).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: new RegExp(target.name) }));
+    expect(onLoadOrRefresh).toHaveBeenCalledWith(target.venueId);
+    expect(trigger).toHaveFocus();
   });
 
   it("closes on outside interaction and restores trigger focus on Escape", async () => {
@@ -79,6 +111,7 @@ describe("AccountMenu", () => {
     const user = userEvent.setup();
 
     await user.click(screen.getByRole("button", { name: "Test SAC" }));
+    await user.click(screen.getByRole("button", { name: "Enter venue ID manually" }));
     const input = screen.getByLabelText("Venue ID");
     expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
 
@@ -106,7 +139,8 @@ describe("AccountMenu", () => {
 
     await user.click(screen.getByRole("button", { name: "Test SAC" }));
 
-    expect(screen.getByLabelText("Venue ID")).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Enter venue ID manually" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /EMNLP 2026/ })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Loading..." })).toBeDisabled();
     const logoutButton = screen.getByRole("button", { name: "Logout" });
     expect(logoutButton).toBeEnabled();

@@ -1,15 +1,15 @@
 "use client";
 
-import { FocusEvent, FormEvent, useEffect, useRef, useState } from "react";
+import { FocusEvent, useEffect, useRef, useState } from "react";
 
-import { VenueIdCombobox } from "@/components/venue-id-combobox";
-import { VenueIdHelp } from "@/components/venue-id-help";
-import type { ViewerInfo } from "@/lib/types";
+import { VenuePicker } from "@/components/venue-picker";
+import type { VenueOption, ViewerInfo } from "@/lib/types";
 
 type AccountMenuProps = {
   viewer: ViewerInfo;
   venueId: string;
-  recentVenueIds?: string[];
+  venues: VenueOption[];
+  recentVenueIds: string[];
   isBusy: boolean;
   isLoadingDashboard: boolean;
   isLoggingOut: boolean;
@@ -18,13 +18,12 @@ type AccountMenuProps = {
 };
 
 const ACCOUNT_POPOVER_ID = "account-venue-popover";
-const VENUE_INPUT_ID = "account-venue-id";
-const RECENT_VENUES_LISTBOX_ID = "account-recent-venue-ids";
 
 export function AccountMenu({
   viewer,
   venueId,
-  recentVenueIds = [],
+  venues,
+  recentVenueIds,
   isBusy,
   isLoadingDashboard,
   isLoggingOut,
@@ -36,7 +35,7 @@ export function AccountMenu({
   const containerRef = useRef<HTMLDivElement>(null);
   const popoverRef = useRef<HTMLElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
-  const venueInputRef = useRef<HTMLInputElement>(null);
+  const refreshRef = useRef<HTMLButtonElement>(null);
   const logoutRef = useRef<HTMLButtonElement>(null);
 
   const viewerName = viewer.fullname.trim() || viewer.id;
@@ -50,8 +49,8 @@ export function AccountMenu({
       return undefined;
     }
 
-    if (venueInputRef.current && !venueInputRef.current.disabled) {
-      venueInputRef.current.focus();
+    if (refreshRef.current && !refreshRef.current.disabled) {
+      refreshRef.current.focus();
     } else if (logoutRef.current && !logoutRef.current.disabled) {
       logoutRef.current.focus();
     } else {
@@ -94,14 +93,9 @@ export function AccountMenu({
     triggerRef.current?.focus();
   }
 
-  function handleSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const trimmedVenueId = venueDraft.trim();
-    if (!trimmedVenueId || isBusy) {
-      return;
-    }
+  function selectVenue(nextVenueId: string) {
     closeAccountMenu();
-    onLoadOrRefresh(trimmedVenueId);
+    onLoadOrRefresh(nextVenueId);
   }
 
   return (
@@ -132,31 +126,31 @@ export function AccountMenu({
           role="dialog"
           tabIndex={-1}
         >
-          <form className="account-menu-form" onSubmit={handleSubmit}>
-            <div className="field">
-              <div className="field-label-row">
-                <label htmlFor={VENUE_INPUT_ID}>
-                  <span>Venue ID</span>
-                </label>
-                <VenueIdHelp tooltipId="account-venue-id-help" />
-              </div>
-              <VenueIdCombobox
+          {venueId ? (
+            <>
+              <button
+                className="primary-button account-menu-load"
                 disabled={isBusy}
-                inputId={VENUE_INPUT_ID}
-                inputRef={venueInputRef}
-                listboxId={RECENT_VENUES_LISTBOX_ID}
-                onChange={setVenueDraft}
+                onClick={() => selectVenue(venueId)}
+                ref={refreshRef}
+                type="button"
+              >
+                {isLoadingDashboard ? "Loading..." : "Load / Refresh"}
+              </button>
+              <div className="account-menu-divider" />
+              <p className="eyebrow">Switch venue</p>
+              <VenuePicker
+                currentVenueId={venueId}
+                draft={venueDraft}
+                isBusy={isBusy}
+                onDraftChange={setVenueDraft}
+                onSelect={selectVenue}
                 recentVenueIds={recentVenueIds}
-                value={venueDraft}
+                venues={venues}
               />
-            </div>
-
-            <button className="primary-button account-menu-load" disabled={!venueDraft.trim() || isBusy} type="submit">
-              {isLoadingDashboard ? "Loading..." : "Load / Refresh"}
-            </button>
-          </form>
-
-          <div className="account-menu-divider" />
+              <div className="account-menu-divider" />
+            </>
+          ) : null}
 
           <button
             className="account-menu-logout"

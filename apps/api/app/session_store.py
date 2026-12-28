@@ -88,14 +88,6 @@ class SessionStore:
                 expired_session_ids.append(session_id)
                 continue
 
-            expired_cache_keys = [
-                venue_id
-                for venue_id, cached in session.cache.items()
-                if now - cached.stored_at > self.cache_ttl_seconds
-            ]
-            for venue_id in expired_cache_keys:
-                session.cache.pop(venue_id, None)
-
             expired_progress_keys = [
                 venue_id
                 for venue_id, cached in session.progress.items()
@@ -224,7 +216,9 @@ class SessionStore:
             self._touch_locked(session, now)
             session.progress.pop(venue_id, None)
 
-    def get_cached_dashboard(self, session_id: str, venue_id: str) -> Optional[DashboardResponse]:
+    def get_cached_dashboard(
+        self, session_id: str, venue_id: str, *, for_export: bool = False
+    ) -> Optional[DashboardResponse]:
         with self._lock:
             now = self._clock()
             self._prune_locked(now)
@@ -239,6 +233,10 @@ class SessionStore:
 
             if cached.schema_version != DASHBOARD_CACHE_VERSION:
                 session.cache.pop(venue_id, None)
+                return None
+
+            # Exports use the last successful snapshot for this venue until the session ends.
+            if not for_export and now - cached.stored_at > self.cache_ttl_seconds:
                 return None
 
             return _model_validate(DashboardResponse, _model_dump(cached.payload))

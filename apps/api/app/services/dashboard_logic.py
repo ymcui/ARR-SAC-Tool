@@ -941,17 +941,11 @@ def _is_author_response(reply: Dict[str, Any]) -> bool:
     signatures = reply.get("signatures", [])
     if not signatures:
         return False
-    return "/Authors" in signatures[0]
+    return "/Authors" in signatures[0] and not _is_issue_report(reply)
 
 
 def _is_relevant_comment(reply: Dict[str, Any]) -> bool:
-    invitations = reply.get("invitations", [])
-    parts = [
-        "/-/Author-Editor_Confidential_Comment",
-        "/-/Comment",
-        "/-/Review_Issue_Report",
-    ]
-    return any(part in invitation for invitation in invitations for part in parts) or _is_program_chair_official_comment(reply)
+    return _is_confidential_comment(reply) or _is_issue_report(reply) or _is_program_chair_official_comment(reply)
 
 
 def _is_confidential_comment(reply: Dict[str, Any]) -> bool:
@@ -963,7 +957,10 @@ def _is_confidential_comment(reply: Dict[str, Any]) -> bool:
 
 
 def _is_issue_report(reply: Dict[str, Any]) -> bool:
-    return any("/-/Review_Issue_Report" in invitation for invitation in reply.get("invitations", []))
+    return any(
+        invitation.endswith(("/-/Review_Issue_Report", "/-/Meta-Review_Issue_Report"))
+        for invitation in reply.get("invitations", [])
+    )
 
 
 def _is_alert_root(reply: Dict[str, Any]) -> bool:
@@ -1027,7 +1024,7 @@ def _classify_comment_type(reply: Dict[str, Any]) -> str:
     invitations = reply.get("invitations", [])
     if _is_program_chair_official_comment(reply):
         return "Program Chairs"
-    if any("/-/Review_Issue_Report" in invitation for invitation in invitations):
+    if _is_issue_report(reply):
         return "Review Issue"
     if any("/-/Author-Editor_Confidential_Comment" in invitation for invitation in invitations):
         return "Author-Editor Confidential"
@@ -1071,7 +1068,7 @@ def _extract_alert_text(reply: Dict[str, Any]) -> str:
 
 def _extract_comment_text(reply: Dict[str, Any]) -> str:
     content = reply.get("content", {})
-    for key in ["comment", "justification", "text", "response", "value"]:
+    for key in ["comment", "justification", "metareview_rating_justification", "text", "response", "value"]:
         if key in content:
             value = content[key]
             if isinstance(value, dict):

@@ -2,6 +2,49 @@
 
 All notable user-facing changes are documented here.
 
+## [2.13.0] - 2026-12-28
+
+### Added
+
+- Discover eligible venues from your OpenReview group memberships after signing in. A single match opens automatically.
+- Choose a venue or switch workspaces from cards grouped into ARR Stage and Commitment Stage. Each card shows your OpenReview role.
+
+### Changed
+
+- Simplified sign-in to email and password. You can still enter a venue ID manually if the venue is missing or discovery fails.
+- Remember recent venues separately for each OpenReview profile and place the last successfully opened venue first within its stage.
+
+## [2.12.3] - 2026-12-28
+
+### Changed
+
+- Shortened chart animations in Analytics and made scatter plots appear immediately.
+- Kept dashboard panels from redrawing when only the loading progress changes.
+- Reused unchanged Markdown in expanded Comments and Alerts threads.
+- Sped up ARR assignment processing by looking up anonymous group members directly.
+
+## [2.12.2] - 2026-12-28
+
+### Fixed
+
+- Kept the last successful load for each venue available for Excel export throughout the session, even after the three-minute cache expires. A successful refresh now clears earlier export errors.
+- Excluded withdrawn and desk-rejected papers from commitment rankings, analytics, and exports when either the commitment entry or the linked ARR submission has that status.
+- Included meta-review issue reports in Comments and the Issue Report flag. Reports about reviews and meta-reviews no longer count toward author responses.
+- Kept the meta-review score visible and clarified when the review text is unavailable.
+- Extended Excel filters to cover all exported paper rows.
+
+## [2.12.1] - 2026-12-28
+
+### Changed
+
+- Collapsed paper access warnings into a compact summary. Open **Details** to see affected papers and their OpenReview links, or dismiss the warning and reopen it from the count in the header.
+- Kept dismissed warnings hidden across tabs and refreshes until the affected papers or access details change.
+- Updated Next.js from 16.2.10 to 16.4.6.
+
+### Fixed
+
+- Kept wide paper tables inside their scroll area so the warning controls stay visible.
+
 ## [2.12.0] - 2026-08-11
 
 ### Added

@@ -1,12 +1,10 @@
 "use client";
 
-import { Fragment, useDeferredValue, useEffect, useMemo, useState } from "react";
-
-import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
+import { Fragment, memo, useDeferredValue, useEffect, useMemo, useState } from "react";
 
 import { EmptyStateIcon } from "@/components/empty-state-icon";
 import { TableBooleanIcon } from "@/components/table-boolean-icon";
+import { ThreadContent } from "@/components/thread-content";
 import { formatCountPair, formatScoreSummary, joinClasses } from "@/lib/format";
 import type { AlertGroup, AlertRecord, AreaChairRecord, PaperRecord } from "@/lib/types";
 
@@ -96,11 +94,7 @@ function AlertThread({ alert, depth = 0 }: { alert: AlertRecord; depth?: number 
         View on OpenReview
       </a>
 
-      <div className="thread-content">
-        <ReactMarkdown components={{ img: () => null }} remarkPlugins={[remarkGfm]}>
-          {alert.content}
-        </ReactMarkdown>
-      </div>
+      <ThreadContent content={alert.content} />
 
       {alert.children.length > 0 ? (
         <div className="thread-children">
@@ -224,7 +218,7 @@ function paperSearchText(group: AlertGroup, paper: PaperRecord | undefined, area
     .toLowerCase();
 }
 
-export function AlertsPanel({ alerts, areaChairs, papers }: AlertsPanelProps) {
+export const AlertsPanel = memo(function AlertsPanel({ alerts, areaChairs, papers }: AlertsPanelProps) {
   const [search, setSearch] = useState("");
   const [typeFilter, setTypeFilter] = useState("all");
   const [sortColumn, setSortColumn] = useState<SortColumn>("readyForRebuttal");
@@ -583,4 +577,4 @@ export function AlertsPanel({ alerts, areaChairs, papers }: AlertsPanelProps) {
       ) : null}
     </section>
   );
-}
+});

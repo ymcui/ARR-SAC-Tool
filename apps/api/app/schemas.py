@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import List, Optional
+from typing import List, Literal, Optional
 
 from pydantic import BaseModel, Field
 
@@ -13,6 +13,18 @@ class ViewerInfo(BaseModel):
 class LoginRequest(BaseModel):
     username: str = Field(min_length=1)
     password: str = Field(min_length=1)
+
+
+class VenueOption(BaseModel):
+    venueId: str
+    name: str
+    stage: Literal["ARR Stage", "Commitment Stage"]
+    role: Literal["SAC", "AC"]
+
+
+class SessionVenues(BaseModel):
+    viewer: ViewerInfo
+    venues: List[VenueOption]
 
 
 class VenueInfo(BaseModel):

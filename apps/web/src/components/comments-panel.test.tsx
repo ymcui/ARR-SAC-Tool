@@ -1,9 +1,12 @@
 import { createElement } from "react";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import ReactMarkdown from "react-markdown";
 
 import { CommentsPanel } from "@/components/comments-panel";
 import type { CommentGroup, PaperRecord } from "@/lib/types";
+
+vi.mock("react-markdown", { spy: true });
 
 const commentsFixture: CommentGroup[] = [
   {
@@ -186,6 +189,22 @@ describe("CommentsPanel", () => {
     await user.click(screen.getByRole("button", { name: /paper 10145 gptzero result scope 1 post/i }));
 
     expect(screen.getByText("GPTZero result requires SAC attention.")).toBeInTheDocument();
+  });
+
+  it("only parses changed Markdown when an expanded thread refreshes", async () => {
+    const user = userEvent.setup();
+    const { rerender } = render(<CommentsPanel comments={commentsFixture} />);
+    await user.click(screen.getByRole("button", { name: /paper 42/i }));
+    expect(screen.getByText("We added the missing baseline detail.")).toBeVisible();
+    vi.mocked(ReactMarkdown).mockClear();
+
+    const updated = structuredClone(commentsFixture);
+    updated[0].items[0].children[0].content = "~~Old baseline~~ replaced.";
+    rerender(<CommentsPanel comments={updated} />);
+
+    expect(screen.getByText("Old baseline").tagName).toBe("DEL");
+    expect(screen.getByText("Please clarify the evaluation setup.")).toBeVisible();
+    expect(ReactMarkdown).toHaveBeenCalledTimes(1);
   });
 
   it("does not load images embedded in OpenReview-authored Markdown", async () => {

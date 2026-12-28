@@ -194,7 +194,6 @@ def _worksheet_xml(
             row_attrs += f' ht="{height}" customHeight="1"'
         row_xml.append(f"<row {row_attrs}>{''.join(cells)}</row>")
 
-    filter_ref = f"A1:{last_column}1"
     cols_xml = _cols_xml(is_commitment_stage)
     hyperlinks_xml = _hyperlinks_xml(links)
 
@@ -207,7 +206,7 @@ def _worksheet_xml(
         '<sheetFormatPr defaultRowHeight="15"/>'
         f"{cols_xml}"
         f"<sheetData>{''.join(row_xml)}</sheetData>"
-        f'<autoFilter ref="{filter_ref}"/>'
+        f'<autoFilter ref="{dimension_ref}"/>'
         f"{hyperlinks_xml}"
         "</worksheet>"
     )

@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useMemo, useState } from "react";
+import { Fragment, memo, useMemo, useState } from "react";
 
 import { TableBooleanIcon } from "@/components/table-boolean-icon";
 import { formatCountPair, formatScore, formatScoreSummary, joinClasses } from "@/lib/format";
@@ -121,7 +121,7 @@ function formatRecipientList(records: AreaChairRecord[]) {
   return records.map(formatRecipient).filter(Boolean).join("; ");
 }
 
-export function ACDashboardPanel({ areaChairs, papers }: ACDashboardPanelProps) {
+export const ACDashboardPanel = memo(function ACDashboardPanel({ areaChairs, papers }: ACDashboardPanelProps) {
   const [expandedAreaChair, setExpandedAreaChair] = useState<string | null>(null);
   const [copiedEmail, setCopiedEmail] = useState<{ target: string; preview: string } | null>(null);
   const [sortColumn, setSortColumn] = useState<SortColumn>("areaChair");
@@ -434,4 +434,4 @@ export function ACDashboardPanel({ areaChairs, papers }: ACDashboardPanelProps) 
       </div>
     </section>
   );
-}
+});

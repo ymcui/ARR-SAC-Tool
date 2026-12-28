@@ -1,7 +1,7 @@
 "use client";
 
 import { ArrowTopRightOnSquareIcon } from "@heroicons/react/24/outline";
-import { Fragment, useDeferredValue, useMemo, useState } from "react";
+import { Fragment, memo, useDeferredValue, useMemo, useState } from "react";
 
 import { TableBooleanIcon } from "@/components/table-boolean-icon";
 import { formatCountPair, formatScore, formatScoreSummary, joinClasses } from "@/lib/format";
@@ -246,7 +246,7 @@ function ExportButton({
   );
 }
 
-export function PapersPanel({
+export const PapersPanel = memo(function PapersPanel({
   exportError,
   isExporting,
   onExport,
@@ -653,7 +653,7 @@ export function PapersPanel({
                                     role="textbox"
                                     tabIndex={metaReviewText ? 0 : undefined}
                                   >
-                                    {metaReviewText || "No meta-review has been submitted yet."}
+                                    {metaReviewText || "No meta-review text is available."}
                                   </div>
                                 </section>
                               </div>
@@ -673,4 +673,4 @@ export function PapersPanel({
       <WithdrawnPapersPanel withdrawnPapers={withdrawnPapers} />
     </>
   );
-}
+});

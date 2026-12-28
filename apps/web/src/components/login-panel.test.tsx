@@ -1,33 +1,18 @@
-import { createElement, useState } from "react";
+import { createElement } from "react";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { vi } from "vitest";
 
 import { LoginPanel } from "@/components/login-panel";
 
-const defaultVenueId = "aclweb.org/ACL/ARR/2026/May";
-
-type LoginHarnessProps = {
-  isBusy?: boolean;
-  onLogin?: (username: string, password: string, venueId: string) => Promise<void>;
-  recentVenueIds?: string[];
-};
-
 function LoginHarness({
   isBusy = false,
-  onLogin = vi.fn(async () => undefined),
-  recentVenueIds = []
-}: LoginHarnessProps) {
-  const [venueId, setVenueId] = useState(defaultVenueId);
-
-  return createElement(LoginPanel, {
-    error: null,
-    isBusy,
-    onLogin,
-    onVenueIdChange: setVenueId,
-    recentVenueIds,
-    venueId
-  });
+  onLogin = vi.fn(async () => undefined)
+}: {
+  isBusy?: boolean;
+  onLogin?: (username: string, password: string) => Promise<void>;
+}) {
+  return createElement(LoginPanel, { error: null, isBusy, onLogin });
 }
 
 describe("LoginPanel", () => {
@@ -43,34 +28,17 @@ describe("LoginPanel", () => {
     ).toBeInTheDocument();
   });
 
-  it("explains how to derive the venue ID from an OpenReview group URL", () => {
-    render(createElement(LoginHarness, {}));
-
-    const helpButton = screen.getByRole("button", { name: "How to find the venue ID" });
-    const tooltip = screen.getByRole("tooltip");
-
-    expect(helpButton).toHaveAttribute("aria-describedby", tooltip.id);
-    expect(tooltip).toHaveTextContent("https://openreview.net/group?id=");
-    expect(tooltip).toHaveTextContent("aclweb.org/ACL/ARR/2026/March");
-  });
-
-  it("submits the credentials and controlled venue in one action", async () => {
+  it("only asks for credentials and supports keyboard sign-in", async () => {
     const onLogin = vi.fn(async () => undefined);
-    render(createElement(LoginHarness, { onLogin }));
+    render(<LoginHarness onLogin={onLogin} />);
     const user = userEvent.setup();
 
+    expect(screen.queryByLabelText("Venue ID")).not.toBeInTheDocument();
+    expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
     await user.type(screen.getByLabelText(/openreview email/i), " chair@example.com ");
-    await user.type(screen.getByLabelText("Password"), "secret");
-    const venueInput = screen.getByLabelText("Venue ID");
-    await user.clear(venueInput);
-    await user.type(venueInput, " aclweb.org/ACL/ARR/2026/May ");
-    await user.click(screen.getByRole("button", { name: "Sign in & load venue" }));
+    await user.type(screen.getByLabelText("Password"), "secret{Enter}");
 
-    expect(onLogin).toHaveBeenCalledWith(
-      "chair@example.com",
-      "secret",
-      "aclweb.org/ACL/ARR/2026/May"
-    );
+    expect(onLogin).toHaveBeenCalledWith("chair@example.com", "secret");
   });
 
   it("clears the password after submission while preserving the other fields", async () => {
@@ -82,37 +50,10 @@ describe("LoginPanel", () => {
 
     await user.type(usernameInput, "chair@example.com");
     await user.type(passwordInput, "secret");
-    await user.click(screen.getByRole("button", { name: "Sign in & load venue" }));
+    await user.click(screen.getByRole("button", { name: "Sign in" }));
 
     expect(passwordInput).toHaveValue("");
     expect(usernameInput).toHaveValue("chair@example.com");
-    expect(screen.getByLabelText("Venue ID")).toHaveValue(defaultVenueId);
-  });
-
-  it("offers recent venues as a keyboard-selectable dropdown before login", async () => {
-    render(
-      createElement(LoginHarness, {
-        recentVenueIds: [
-          "aclweb.org/ACL/2026/Conference",
-          "aclweb.org/ACL/ARR/2026/March"
-        ]
-      })
-    );
-    const user = userEvent.setup();
-    const venueInput = screen.getByRole("combobox", { name: "Venue ID" });
-
-    expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
-    await user.clear(venueInput);
-
-    expect(screen.getByRole("listbox")).toBeInTheDocument();
-    expect(screen.getByRole("option", { name: "aclweb.org/ACL/2026/Conference" })).toBeInTheDocument();
-    expect(screen.getByRole("option", { name: "aclweb.org/ACL/ARR/2026/March" })).toBeInTheDocument();
-
-    await user.keyboard("{ArrowDown}{Enter}");
-
-    expect(venueInput).toHaveValue("aclweb.org/ACL/2026/Conference");
-    expect(venueInput).toHaveFocus();
-    expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
   });
 
   it("disables the complete form and reports progress while busy", () => {
@@ -121,7 +62,6 @@ describe("LoginPanel", () => {
     expect(screen.getByRole("region", { name: "Sign in" })).toHaveAttribute("aria-busy", "true");
     expect(screen.getByLabelText(/openreview email/i)).toBeDisabled();
     expect(screen.getByLabelText("Password")).toBeDisabled();
-    expect(screen.getByLabelText("Venue ID")).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Signing in & loading..." })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Signing in..." })).toBeDisabled();
   });
 });

@@ -3,6 +3,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 from app.services.dashboard_logic import build_dashboard_response
 
 
@@ -325,6 +327,47 @@ def test_empty_comments_produce_empty_comment_groups() -> None:
 
     assert response.comments == []
     assert response.summary.commentsCount == 0
+
+
+@pytest.mark.parametrize(
+    ("invitation", "text_field"),
+    [
+        ("Review_Issue_Report", "justification"),
+        ("Meta-Review_Issue_Report", "metareview_rating_justification"),
+    ],
+)
+def test_author_issue_reports_are_comments_not_responses(invitation: str, text_field: str) -> None:
+    venue = "aclweb.org/ACL/ARR/2026/March"
+    prefix = f"{venue}/Submission42"
+    snapshot = load_fixture()
+    author = {"forum": "paper42", "signatures": [f"{prefix}/Authors"]}
+    replies = [
+        {**author, "id": f"response-{i}", "invitations": [f"{prefix}/-/Official_Comment"]}
+        for i in range(2)
+    ]
+    replies.append(
+        {
+            **author,
+            "id": "issue",
+            "invitations": [f"{prefix}/-/{invitation}"],
+            "content": {text_field: {"value": "Please check the cited evidence."}},
+        }
+    )
+    snapshot["submissions"][0]["replies"] = replies
+
+    response = build_dashboard_response(snapshot, venue)
+
+    assert response.summary.commentsCount == 1
+    report = response.comments[0].items[0]
+    assert report.type == "Review Issue"
+    assert report.role == "Author"
+    assert report.content == "Please check the cited evidence."
+    assert report.link == "https://openreview.net/forum?id=paper42&noteId=issue"
+    assert response.papers[0].issueReport is True
+    assert response.papers[0].authorResponseReady is False
+
+    replies.append({**author, "id": "response-2", "invitations": [f"{prefix}/-/Official_Comment"]})
+    assert build_dashboard_response(snapshot, venue).papers[0].authorResponseReady is True
 
 
 def test_standalone_official_comments_do_not_enter_comments_tab() -> None:

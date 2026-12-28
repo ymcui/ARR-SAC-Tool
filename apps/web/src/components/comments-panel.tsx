@@ -1,11 +1,9 @@
 "use client";
 
-import { useDeferredValue, useEffect, useMemo, useState } from "react";
-
-import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
+import { memo, useDeferredValue, useEffect, useMemo, useState } from "react";
 
 import { EmptyStateIcon } from "@/components/empty-state-icon";
+import { ThreadContent } from "@/components/thread-content";
 import { formatScoreSummary } from "@/lib/format";
 import type { CommentGroup, CommentRecord, PaperRecord } from "@/lib/types";
 
@@ -65,11 +63,7 @@ function CommentThread({ comment, depth = 0 }: { comment: CommentRecord; depth?:
         View on OpenReview
       </a>
 
-      <div className="thread-content">
-        <ReactMarkdown components={{ img: () => null }} remarkPlugins={[remarkGfm]}>
-          {comment.content}
-        </ReactMarkdown>
-      </div>
+      <ThreadContent content={comment.content} />
 
       {comment.children.length > 0 ? (
         <div className="thread-children">
@@ -117,7 +111,7 @@ function formatPostCount(count: number) {
   return `${count} ${count === 1 ? "post" : "posts"}`;
 }
 
-export function CommentsPanel({ comments, papers = [], totalComments }: CommentsPanelProps) {
+export const CommentsPanel = memo(function CommentsPanel({ comments, papers = [], totalComments }: CommentsPanelProps) {
   const [search, setSearch] = useState("");
   const [typeFilter, setTypeFilter] = useState("all");
   const [expandedPaperIds, setExpandedPaperIds] = useState<Set<string>>(() => new Set());
@@ -297,4 +291,4 @@ export function CommentsPanel({ comments, papers = [], totalComments }: Comments
       </div>
     </section>
   );
-}
+});

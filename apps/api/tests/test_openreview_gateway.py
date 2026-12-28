@@ -720,6 +720,31 @@ def test_gateway_fails_without_per_paper_lookup_when_bulk_group_is_missing() -> 
     assert "aclweb.org/ACL/ARR/2026/March/Submission77/Area_Chairs" not in client.group_requests
 
 
+def test_bulk_resolution_looks_up_only_anonymous_members_of_the_current_group() -> None:
+    class IndexedGroups(dict):
+        def items(self):
+            raise AssertionError("Resolving a paper must not scan every venue group")
+
+    alias = "Submission42/Reviewer_A"
+    other = "Submission77/Reviewer_B"
+    empty = "Submission42/Reviewer_C"
+    group = SimpleNamespace(
+        id="Submission42/Reviewers", anonids=True, members=[alias, "~Direct", other, empty]
+    )
+    groups = IndexedGroups(
+        {
+            alias: SimpleNamespace(members=["~Reviewer1"]),
+            other: SimpleNamespace(members=["~Reviewer2"]),
+            empty: SimpleNamespace(members=[]),
+        }
+    )
+
+    members, resolved = openreview_gateway._resolve_bulk_group_members(group, groups)
+
+    assert members == ["~Reviewer1", "~Direct", other, empty]
+    assert resolved is False
+
+
 def test_gateway_fails_without_per_paper_lookup_when_bulk_anonymous_mapping_is_missing() -> None:
     class MissingAnonMappingClient(FakeClient):
         def get_all_groups(self, prefix: str, members: str | None = None):
@@ -1148,6 +1173,51 @@ def test_gateway_loads_forty_direct_commitments_without_venue_wide_assignment_qu
     assert dashboard.papers[0].recommendationPosted is True
     assert dashboard.papers[1].recommendationPosted is False
     assert snapshot["my_sac_groups"] == [f"{venue_id}/Area_Chairs", "~Test_SAC1"]
+
+
+def test_commitment_requires_both_the_entry_and_linked_arr_paper_to_be_active() -> None:
+    venue_id = "EMNLP/2026/Conference"
+    entries = {
+        1: ("Submission", "arr-1"),
+        2: ("Withdrawn Submission", "arr-2"),
+        3: ("Desk Rejected Submission", "arr-3"),
+        4: ("Submission", "arr-4"),
+        5: ("Withdrawn Submission", None),
+    }
+
+    class StatusClient(CommitmentBatchClient):
+        user = {"profile": {"id": "~Test_SAC1", "fullname": "Test SAC"}}
+
+        def get_group(self, group_id: str):
+            return SimpleNamespace(
+                content={
+                    "sac_paper_assignments": {"value": True},
+                    "area_chairs_assignment_id": {"value": f"{venue_id}/Area_Chairs/-/Assignment"},
+                }
+            )
+
+        def get_all_edges(self, invitation: str, tail: str):
+            return [SimpleNamespace(head=f"commitment-{number}", tail=tail) for number in entries]
+
+        def _note_for_batch(self, note_id: str) -> SimpleNamespace:
+            number = int(note_id.split("-")[-1])
+            if note_id.startswith("commitment-"):
+                status, forum_id = entries[number]
+                content = {"venue": {"value": f"EMNLP 2026 Conference {status}"}}
+                if forum_id:
+                    content["paper_link"] = {"value": f"https://openreview.net/forum?id={forum_id}"}
+            else:
+                venue = "ACL ARR 2026 May Withdrawn Submission" if number == 4 else "ACL ARR 2026 May"
+                content = {"venue": {"value": venue}}
+            return SimpleNamespace(id=note_id, number=number, content=content)
+
+    client = StatusClient()
+    snapshot = OpenReviewGateway().fetch_dashboard_snapshot(client, venue_id)
+    dashboard = build_dashboard_response(snapshot, venue_id)
+
+    assert [paper.paperNumber for paper in dashboard.papers] == [1]
+    assert dashboard.paperAccessIssues == []
+    assert client.batch_requests[-1]["ids"] == ["arr-1", "arr-4"]
 
 
 def test_gateway_falls_back_to_senior_area_chair_assignments_when_commitment_area_chair_edges_are_empty() -> None:

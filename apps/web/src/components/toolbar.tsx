@@ -1,15 +1,19 @@
 "use client";
 
+import { ExclamationTriangleIcon } from "@heroicons/react/20/solid";
+
 import { AccountMenu } from "@/components/account-menu";
 import { VersionUpdateNotice } from "@/components/version-update-notice";
 import { formatLastSync, joinClasses } from "@/lib/format";
-import type { TabKey, VenueStage, ViewerInfo } from "@/lib/types";
+import type { TabKey, VenueOption, VenueStage, ViewerInfo } from "@/lib/types";
 
 type ToolbarProps = {
   viewer: ViewerInfo | null;
   venueId: string;
+  venues: VenueOption[];
   recentVenueIds: string[];
   lastSyncedAt?: string;
+  dismissedWarning?: { count: number; onReopen: () => void };
   isBusy: boolean;
   isLoadingDashboard: boolean;
   isLoggingOut: boolean;
@@ -19,14 +23,16 @@ type ToolbarProps = {
   activeTab: TabKey;
   onTabChange: (tab: TabKey) => void;
   showTabs: boolean;
-  venueStage: VenueStage;
+  venueStage?: VenueStage;
 };
 
 export function Toolbar({
   viewer,
   venueId,
+  venues,
   recentVenueIds,
   lastSyncedAt,
+  dismissedWarning,
   isBusy,
   isLoadingDashboard,
   isLoggingOut,
@@ -38,6 +44,7 @@ export function Toolbar({
   showTabs,
   venueStage
 }: ToolbarProps) {
+  const currentVenue = venues.find((venue) => venue.venueId === venueId);
   const contextStatus = lastSyncedAt ? `Last sync: ${formatLastSync(lastSyncedAt)}` : null;
 
   return (
@@ -72,16 +79,30 @@ export function Toolbar({
             <p className="eyebrow">ACL Rolling Review</p>
             <div className="brand-title-row">
               <h1>SAC Monitor</h1>
-              <div className="brand-venue-context">
-                <span className={joinClasses("status-chip", venueStage === "ARR Stage" ? "arr-stage" : "commitment-stage")}>
-                  {venueStage}
-                </span>
-                {contextStatus ? (
-                  <span className="toolbar-sync-info">
-                    {contextStatus}
+              {venueStage ? (
+                <div className="brand-venue-context">
+                  <span className={joinClasses("status-chip", venueStage === "ARR Stage" ? "arr-stage" : "commitment-stage")}>
+                    {venueStage}
                   </span>
-                ) : null}
-              </div>
+                  <div className="toolbar-venue-details">
+                    <strong title={venueId}>{currentVenue?.name ?? venueId}</strong>
+                    {contextStatus ? <span className="toolbar-sync-info">{contextStatus}</span> : null}
+                  </div>
+                </div>
+              ) : null}
+              {dismissedWarning ? (
+                <button
+                  aria-label={`Reopen access warning for ${dismissedWarning.count} ${dismissedWarning.count === 1 ? "paper" : "papers"}`}
+                  autoFocus
+                  className="status-chip paper-access-badge"
+                  onClick={dismissedWarning.onReopen}
+                  title="Reopen access warning"
+                  type="button"
+                >
+                  <ExclamationTriangleIcon aria-hidden="true" />
+                  {dismissedWarning.count}
+                </button>
+              ) : null}
               <VersionUpdateNotice />
             </div>
           </div>
@@ -115,6 +136,7 @@ export function Toolbar({
             onLogout={onLogout}
             recentVenueIds={recentVenueIds}
             venueId={venueId}
+            venues={venues}
             viewer={viewer}
           />
         ) : null}

@@ -1,6 +1,6 @@
 "use client";
 
-import { useDeferredValue, useMemo, useState } from "react";
+import { memo, useDeferredValue, useMemo, useState } from "react";
 
 import { TableBooleanIcon } from "@/components/table-boolean-icon";
 import { formatScore, joinClasses } from "@/lib/format";
@@ -139,7 +139,7 @@ function hasRecommendation(paper: PaperRecord) {
   return Boolean(paper.recommendationPosted || paper.recommendation?.trim());
 }
 
-export function RecommendationPanel({
+export const RecommendationPanel = memo(function RecommendationPanel({
   papers,
   totalPapers = papers.length
 }: RecommendationPanelProps) {
@@ -387,4 +387,4 @@ export function RecommendationPanel({
       </div>
     </section>
   );
-}
+});

@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo } from "react";
+import { memo, useMemo } from "react";
 
 import {
   Bar,
@@ -31,6 +31,7 @@ type AnalyticsPanelProps = {
   venueStage: VenueStage;
 };
 
+const CHART_ANIMATION = { animationBegin: 0, animationDuration: 240 };
 const META_REVIEW_SCORE_TICKS = [1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5];
 const INDIVIDUAL_SCORE_TICKS = META_REVIEW_SCORE_TICKS;
 const REVIEW_SCORE_EDGES = [1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0, 4.5, 5.0, 5.5];
@@ -549,7 +550,7 @@ function RecommendationScatterTooltip({
   );
 }
 
-export default function AnalyticsPanel({ analytics, papers, venueStage }: AnalyticsPanelProps) {
+function AnalyticsPanel({ analytics, papers, venueStage }: AnalyticsPanelProps) {
   const paperTypeData = useMemo(() => buildPaperTypeData(papers), [papers]);
   const recommendationData = useMemo(() => buildRecommendationData(papers), [papers]);
   const presentationFormData = useMemo(() => buildPresentationFormData(papers), [papers]);
@@ -615,6 +616,7 @@ export default function AnalyticsPanel({ analytics, papers, venueStage }: Analyt
                   <ResponsiveContainer height="100%" minWidth={0} width="100%">
                     <PieChart>
                       <Pie
+                        {...CHART_ANIMATION}
                         cx="50%"
                         cy="50%"
                         data={paperTypeData}
@@ -676,7 +678,12 @@ export default function AnalyticsPanel({ analytics, papers, venueStage }: Analyt
                       ]}
                       labelFormatter={(value) => `${value} completed reviews`}
                     />
-                    <Bar dataKey="paperCount" name="Papers" radius={[8, 8, 0, 0]}>
+                    <Bar
+                      {...CHART_ANIMATION}
+                      dataKey="paperCount"
+                      name="Papers"
+                      radius={[8, 8, 0, 0]}
+                    >
                       {reviewCountData.map((point) => (
                         <Cell
                           fill={point.reviewCount === 0 ? NO_REVIEW_BAR_COLOR : REVIEW_BAR_COLOR}
@@ -716,6 +723,7 @@ export default function AnalyticsPanel({ analytics, papers, venueStage }: Analyt
                     <ResponsiveContainer height="100%" minWidth={0} width="100%">
                       <PieChart>
                         <Pie
+                          {...CHART_ANIMATION}
                           cx="50%"
                           cy="50%"
                           data={recommendationData}
@@ -771,6 +779,7 @@ export default function AnalyticsPanel({ analytics, papers, venueStage }: Analyt
                     <ResponsiveContainer height="100%" minWidth={0} width="100%">
                       <PieChart>
                         <Pie
+                          {...CHART_ANIMATION}
                           cx="50%"
                           cy="50%"
                           data={presentationFormData}
@@ -892,6 +901,7 @@ export default function AnalyticsPanel({ analytics, papers, venueStage }: Analyt
                         />
                         {recommendationScatterSeries.map((series) => (
                           <Scatter
+                            isAnimationActive={false}
                             data={series.data}
                             fill={series.color}
                             key={series.name}
@@ -978,6 +988,7 @@ export default function AnalyticsPanel({ analytics, papers, venueStage }: Analyt
                   <YAxis allowDecimals={false} tickLine={false} />
                   <Tooltip labelFormatter={formatScoreHistogramTooltipLabel} />
                   <Line
+                    {...CHART_ANIMATION}
                     dataKey="overallAssessment"
                     name="Overall"
                     stroke={SCORE_LINE_COLORS.overallAssessment}
@@ -985,6 +996,7 @@ export default function AnalyticsPanel({ analytics, papers, venueStage }: Analyt
                     type="monotone"
                   />
                   <Line
+                    {...CHART_ANIMATION}
                     dataKey="excitementScore"
                     name="Excitement"
                     stroke={SCORE_LINE_COLORS.excitementScore}
@@ -992,6 +1004,7 @@ export default function AnalyticsPanel({ analytics, papers, venueStage }: Analyt
                     type="monotone"
                   />
                   <Line
+                    {...CHART_ANIMATION}
                     dataKey="soundnessScore"
                     name="Soundness"
                     stroke={SCORE_LINE_COLORS.soundnessScore}
@@ -999,6 +1012,7 @@ export default function AnalyticsPanel({ analytics, papers, venueStage }: Analyt
                     type="monotone"
                   />
                   <Line
+                    {...CHART_ANIMATION}
                     dataKey="reviewerConfidence"
                     name="Confidence"
                     stroke={SCORE_LINE_COLORS.reviewerConfidence}
@@ -1030,6 +1044,7 @@ export default function AnalyticsPanel({ analytics, papers, venueStage }: Analyt
                       labelFormatter={(value) => `Score: ${value}`}
                     />
                     <Bar
+                      {...CHART_ANIMATION}
                       dataKey="reviewCount"
                       fill={REVIEW_BAR_COLOR}
                       name="Reviews"
@@ -1086,6 +1101,7 @@ export default function AnalyticsPanel({ analytics, papers, venueStage }: Analyt
                       <YAxis allowDecimals={false} tickLine={false} />
                       <Tooltip />
                       <Line
+                        {...CHART_ANIMATION}
                         dataKey="metaReviewScore"
                         name="Meta-review"
                         stroke={SCORE_LINE_COLORS.overallAssessment}
@@ -1094,6 +1110,7 @@ export default function AnalyticsPanel({ analytics, papers, venueStage }: Analyt
                       />
                       {hasMetaReviewConfidence ? (
                         <Line
+                          {...CHART_ANIMATION}
                           dataKey="metaReviewConfidence"
                           name="Confidence"
                           stroke={SCORE_LINE_COLORS.reviewerConfidence}
@@ -1158,6 +1175,7 @@ export default function AnalyticsPanel({ analytics, papers, venueStage }: Analyt
                       />
                       <Tooltip cursor={{ strokeDasharray: "4 4" }} />
                       <Scatter
+                        isAnimationActive={false}
                         data={analytics.pairedScatter}
                         fill={SCORE_LINE_COLORS.overallAssessment}
                         name="Paired scores"
@@ -1173,3 +1191,5 @@ export default function AnalyticsPanel({ analytics, papers, venueStage }: Analyt
     </>
   );
 }
+
+export default memo(AnalyticsPanel);

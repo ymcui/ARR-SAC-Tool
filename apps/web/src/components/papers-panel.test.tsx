@@ -158,9 +158,21 @@ describe("PapersPanel", () => {
     expect(openReviewLink).toHaveAttribute("target", "_blank");
     expect(openReviewLink.querySelector("svg")).toHaveClass("paper-detail-openreview-icon");
     expect(screen.getByRole("textbox", { name: "Meta-review for paper 107" })).toHaveTextContent(
-      "No meta-review has been submitted yet."
+      "No meta-review text is available."
     );
     expect(screen.getByLabelText("Meta-review score N/A")).toBeInTheDocument();
+  });
+
+  it("shows a meta-review score even when the review text is unavailable", async () => {
+    renderPapersPanel();
+    const user = userEvent.setup();
+
+    await user.click(screen.getByRole("button", { name: "88" }));
+
+    expect(screen.getByLabelText("Meta-review score 2.2")).toHaveTextContent("Score 2.2");
+    expect(screen.getByRole("textbox", { name: "Meta-review for paper 88" })).toHaveTextContent(
+      "No meta-review text is available."
+    );
   });
 
   it("shows the submitted meta-review text and score in the expanded paper detail", async () => {

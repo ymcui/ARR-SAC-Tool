@@ -14,7 +14,7 @@ from typing import Optional
 from fastapi import FastAPI, HTTPException, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.schemas import DashboardLoadProgress, DashboardResponse, LoginRequest, ViewerInfo
+from app.schemas import DashboardLoadProgress, DashboardResponse, LoginRequest, SessionVenues, ViewerInfo
 from app.services.dashboard_logic import build_dashboard_response
 from app.services.export_xlsx import XLSX_MEDIA_TYPE, build_dashboard_export_xlsx, export_filename
 from app.services.openreview_gateway import (
@@ -151,6 +151,29 @@ def create_app(
             path="/",
         )
         return viewer
+
+    @app.get("/api/session/venues", response_model=SessionVenues)
+    def session_venues(request: Request, response: Response) -> SessionVenues:
+        headers = {"Cache-Control": "no-store"}
+        session_id = request.cookies.get(SESSION_COOKIE_NAME)
+        if not session_id:
+            raise HTTPException(status_code=401, detail="Login required.", headers=headers)
+        session = app.state.sessions.get_session(session_id)
+        if session is None:
+            raise HTTPException(status_code=401, detail="Session expired.", headers=headers)
+
+        try:
+            venues = app.state.gateway.discover_venues(session.client, session.viewer.id)
+        except DashboardAuthenticationError as exc:
+            app.state.sessions.delete_session(session_id)
+            raise HTTPException(status_code=401, detail=str(exc), headers=headers) from exc
+        except DashboardRateLimitError as exc:
+            raise HTTPException(status_code=429, detail=str(exc), headers=headers) from exc
+        except DashboardFetchError as exc:
+            raise HTTPException(status_code=502, detail=str(exc), headers=headers) from exc
+
+        response.headers.update(headers)
+        return SessionVenues(viewer=session.viewer, venues=venues)
 
     @app.post("/api/session/logout")
     def logout(request: Request, response: Response) -> dict:
@@ -382,7 +405,7 @@ def create_app(
         if session is None:
             raise HTTPException(status_code=401, detail="Session expired.")
 
-        cached = app.state.sessions.get_cached_dashboard(session_id, venueId)
+        cached = app.state.sessions.get_cached_dashboard(session_id, venueId, for_export=True)
         if cached is None:
             raise HTTPException(status_code=404, detail="Load the selected venue before exporting.")
 

@@ -5,6 +5,18 @@ export type ViewerInfo = {
 
 export type VenueStage = "ARR Stage" | "Commitment Stage";
 
+export type VenueOption = {
+  venueId: string;
+  name: string;
+  stage: VenueStage;
+  role: "AC" | "SAC";
+};
+
+export type SessionVenues = {
+  viewer: ViewerInfo;
+  venues: VenueOption[];
+};
+
 export type VenueInfo = {
   venueId: string;
   stage: VenueStage;

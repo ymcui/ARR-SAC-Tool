@@ -451,6 +451,42 @@ def test_dashboard_export_endpoint_returns_cached_workspace_xlsx() -> None:
 
     assert "Paper ID" in sheet_xml
     assert "paper42" in sheet_xml
+    assert '<autoFilter ref="A1:P3"/>' in sheet_xml
+
+
+def test_export_keeps_the_loaded_venue_after_cache_expiry_until_session_ends() -> None:
+    now = 0.0
+    sessions = SessionStore(clock=lambda: now)
+    gateway = FakeGateway(load_fixture())
+    client = TestClient(create_app(gateway=gateway, session_store=sessions))
+    credentials = {"username": "demo@example.com", "password": "secret"}
+    venue = {"venueId": "EMNLP/2026/Conference"}
+
+    assert client.post("/api/session/login", json=credentials).status_code == 200
+    assert client.get("/api/dashboard", params=venue).status_code == 200
+    gateway.snapshot["submissions"][0]["content"]["paper_type"]["value"] = "Short"
+
+    now = 181
+    sessions.prune()
+    export = client.get("/api/dashboard/export", params=venue)
+    assert export.status_code == 200
+    with zipfile.ZipFile(BytesIO(export.content)) as workbook:
+        sheet = workbook.read("xl/worksheets/sheet1.xml").decode("utf-8")
+    assert _sheet_cell_text(sheet, "C2") == "Long"
+    assert '<autoFilter ref="A1:Y3"/>' in sheet
+    assert gateway.fetch_count == 1
+
+    reloaded = client.get("/api/dashboard", params=venue)
+    assert reloaded.json()["papers"][0]["paperType"] == "Short"
+    assert gateway.fetch_count == 2
+    updated_export = client.get("/api/dashboard/export", params=venue)
+    with zipfile.ZipFile(BytesIO(updated_export.content)) as workbook:
+        assert _sheet_cell_text(workbook.read("xl/worksheets/sheet1.xml").decode("utf-8"), "C2") == "Short"
+
+    assert client.post("/api/session/logout").status_code == 200
+    assert client.get("/api/dashboard/export", params=venue).status_code == 401
+    assert client.post("/api/session/login", json=credentials).status_code == 200
+    assert client.get("/api/dashboard/export", params=venue).status_code == 404
 
 
 def test_commitment_export_matches_sac_ranking_template_shape() -> None:
@@ -497,6 +533,7 @@ def test_commitment_export_matches_sac_ranking_template_shape() -> None:
         styles_xml = workbook.read("xl/styles.xml").decode("utf-8")
 
     assert '<dimension ref="A1:Y2"/>' in sheet_xml
+    assert '<autoFilter ref="A1:Y2"/>' in sheet_xml
     assert "Submission Number" in sheet_xml
     assert "SAC Ranking" in sheet_xml
     assert "Response to Meta Review" in sheet_xml

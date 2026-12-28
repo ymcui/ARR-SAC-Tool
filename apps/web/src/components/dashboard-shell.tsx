@@ -1,7 +1,7 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useEffect, useRef, useState, useTransition } from "react";
+import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { AlertsPanel } from "@/components/alerts-panel";
 import { ACDashboardPanel } from "@/components/ac-dashboard-panel";
@@ -13,7 +13,8 @@ import { PapersPanel } from "@/components/papers-panel";
 import { PaperAccessWarning } from "@/components/paper-access-warning";
 import { RecommendationPanel } from "@/components/recommendation-panel";
 import { Toolbar } from "@/components/toolbar";
-import type { DashboardLoadProgress, DashboardResponse, TabKey, VenueStage, ViewerInfo } from "@/lib/types";
+import { VenueChooser } from "@/components/venue-picker";
+import type { DashboardLoadProgress, DashboardResponse, SessionVenues, TabKey, VenueOption, ViewerInfo } from "@/lib/types";
 import { GITHUB_REPOSITORY_URL, LOCAL_APP_VERSION } from "@/lib/version";
 
 const AnalyticsPanel = dynamic(() => import("@/components/analytics-panel"), {
@@ -32,8 +33,6 @@ const AnalyticsPanel = dynamic(() => import("@/components/analytics-panel"), {
 const VIEWER_STORAGE_KEY = "arr-sac-dashboard.viewer";
 const VENUE_STORAGE_KEY = "arr-sac-dashboard.venue";
 const RECENT_VENUES_STORAGE_KEY = "arr-sac-dashboard.recent-venues";
-const DEFAULT_VENUE_ID = "EMNLP/2026/Conference";
-const ARR_STAGE_PREFIX = "aclweb.org/ACL/ARR";
 const MAX_RECENT_VENUES = 8;
 const DASHBOARD_RECOVERY_TIMEOUT_MS = 120000;
 const DASHBOARD_RECOVERY_POLL_MS = 1000;
@@ -283,10 +282,6 @@ function formatDashboardErrorMessage(message: string): string {
   return trimmedMessage;
 }
 
-function getVenueStage(venueId: string): VenueStage {
-  return venueId.trim().startsWith(ARR_STAGE_PREFIX) ? "ARR Stage" : "Commitment Stage";
-}
-
 function isViewerInfo(value: unknown): value is ViewerInfo {
   if (!value || typeof value !== "object") {
     return false;
@@ -317,21 +312,21 @@ function parseRecentVenueIds(rawValue: string | null): string[] {
   }
 }
 
-function readRecentVenueIds(): string[] {
+function readRecentVenueIds(viewerId: string): string[] {
   try {
     if (typeof window.localStorage?.getItem !== "function") {
       return [];
     }
-    return parseRecentVenueIds(window.localStorage.getItem(RECENT_VENUES_STORAGE_KEY));
+    return parseRecentVenueIds(window.localStorage.getItem(`${RECENT_VENUES_STORAGE_KEY}:${viewerId}`));
   } catch {
     return [];
   }
 }
 
-function writeRecentVenueIds(recentVenueIds: string[]) {
+function writeRecentVenueIds(viewerId: string, recentVenueIds: string[]) {
   try {
     if (typeof window.localStorage?.setItem === "function") {
-      window.localStorage.setItem(RECENT_VENUES_STORAGE_KEY, JSON.stringify(recentVenueIds));
+      window.localStorage.setItem(`${RECENT_VENUES_STORAGE_KEY}:${viewerId}`, JSON.stringify(recentVenueIds));
     }
   } catch {
     // Ignore storage failures; the input still works normally without suggestions.
@@ -348,15 +343,56 @@ function addRecentVenueId(venueId: string, recentVenueIds: string[]): string[] {
     trimmedVenueId,
     ...recentVenueIds.filter((item) => item !== trimmedVenueId && item.trim().length > 0)
   ].slice(0, MAX_RECENT_VENUES);
-  writeRecentVenueIds(nextVenueIds);
   return nextVenueIds;
+}
+
+function saveSession(viewer: ViewerInfo | null, venueId?: string) {
+  try {
+    if (viewer) {
+      window.sessionStorage.setItem(VIEWER_STORAGE_KEY, JSON.stringify(viewer));
+    } else {
+      window.sessionStorage.removeItem(VIEWER_STORAGE_KEY);
+    }
+    if (venueId) {
+      window.sessionStorage.setItem(VENUE_STORAGE_KEY, venueId);
+    } else {
+      window.sessionStorage.removeItem(VENUE_STORAGE_KEY);
+    }
+  } catch {
+    // The signed-in session can still work without browser storage.
+  }
+}
+
+async function fetchVenues(configuredApiOrigin: string | undefined, controller: AbortController) {
+  const timed = await fetchWithTimeout(
+    apiUrl("/api/session/venues", configuredApiOrigin),
+    { credentials: "include", cache: "no-store" },
+    SESSION_REQUEST_TIMEOUT_MS,
+    "Venue lookup timed out. Try again or enter a venue ID.",
+    controller
+  );
+  if (timed.response.status === 401) {
+    discardTimedResponse(timed);
+    throw new SessionExpiredError();
+  }
+  if (!timed.response.ok) {
+    throw await responseError(timed, "Could not retrieve your venues.");
+  }
+  const result = await parseJson<SessionVenues>(timed);
+  if (!isViewerInfo(result.viewer) || !Array.isArray(result.venues)) {
+    throw new Error("Could not read your venue list.");
+  }
+  return result;
 }
 
 export function DashboardShell({ configuredApiOrigin }: { configuredApiOrigin?: string } = {}) {
   const [viewer, setViewer] = useState<ViewerInfo | null>(null);
   const [dashboard, setDashboard] = useState<DashboardResponse | null>(null);
-  const [venueId, setVenueId] = useState(DEFAULT_VENUE_ID);
+  const [venueId, setVenueId] = useState("");
+  const [venues, setVenues] = useState<VenueOption[] | null>(null);
+  const [venueError, setVenueError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<TabKey>("papers");
+  const [accessWarning, setAccessWarning] = useState<"collapsed" | "expanded" | "dismissed">("collapsed");
   const [authError, setAuthError] = useState<string | null>(null);
   const [dashboardError, setDashboardError] = useState<string | null>(null);
   const [isAuthenticating, setIsAuthenticating] = useState(false);
@@ -367,7 +403,6 @@ export function DashboardShell({ configuredApiOrigin }: { configuredApiOrigin?: 
   const [loadProgress, setLoadProgress] = useState<DashboardLoadProgress | null>(null);
   const [exportError, setExportError] = useState<string | null>(null);
   const [recentVenueIds, setRecentVenueIds] = useState<string[]>([]);
-  const [, startTransition] = useTransition();
   const progressPollId = useRef<number | null>(null);
   const progressPollRequest = useRef<AbortController | null>(null);
   const dashboardRequest = useRef<AbortController | null>(null);
@@ -375,46 +410,26 @@ export function DashboardShell({ configuredApiOrigin }: { configuredApiOrigin?: 
 
   useEffect(() => {
     try {
-      const savedVenue = window.sessionStorage.getItem(VENUE_STORAGE_KEY);
       const savedViewer = window.sessionStorage.getItem(VIEWER_STORAGE_KEY);
-      const savedRecentVenueIds = readRecentVenueIds();
-      setRecentVenueIds(
-        savedRecentVenueIds.length > 0 ? savedRecentVenueIds : [savedVenue || DEFAULT_VENUE_ID]
-      );
-
-      if (savedVenue) {
-        setVenueId(savedVenue);
-      }
-
       if (savedViewer !== null) {
         const parsedViewer: unknown = JSON.parse(savedViewer);
         if (isViewerInfo(parsedViewer)) {
           setViewer(parsedViewer);
+          const last = window.sessionStorage.getItem(VENUE_STORAGE_KEY);
+          const recent = readRecentVenueIds(parsedViewer.id);
+          setRecentVenueIds(last ? addRecentVenueId(last, recent) : recent);
         } else {
-          window.sessionStorage.removeItem(VIEWER_STORAGE_KEY);
+          saveSession(null);
         }
       }
     } catch {
-      try {
-        window.sessionStorage.removeItem(VIEWER_STORAGE_KEY);
-      } catch {
-        // Storage may be unavailable; continue with a fresh client session.
-      }
+      saveSession(null);
     } finally {
       setHasRestoredSession(true);
     }
   }, []);
 
-  useEffect(
-    () => () => {
-      stopProgressPolling(true);
-      dashboardRequest.current?.abort();
-      dashboardRequest.current = null;
-    },
-    []
-  );
-
-  function stopProgressPolling(invalidateLoad = false) {
+  const stopProgressPolling = useCallback((invalidateLoad = false) => {
     if (progressPollId.current !== null) {
       window.clearInterval(progressPollId.current);
       progressPollId.current = null;
@@ -424,6 +439,31 @@ export function DashboardShell({ configuredApiOrigin }: { configuredApiOrigin?: 
     if (invalidateLoad) {
       activeLoadId.current = null;
     }
+  }, []);
+
+  useEffect(
+    () => () => {
+      stopProgressPolling(true);
+      dashboardRequest.current?.abort();
+      dashboardRequest.current = null;
+    },
+    [stopProgressPolling]
+  );
+
+  function applyPolledProgress(next: DashboardLoadProgress) {
+    setLoadProgress((previous) =>
+      previous &&
+      previous.venueId === next.venueId &&
+      previous.loadId === next.loadId &&
+      previous.phase === next.phase &&
+      previous.message === next.message &&
+      previous.current === next.current &&
+      previous.total === next.total &&
+      previous.done === next.done &&
+      previous.error === next.error
+        ? previous
+        : next
+    );
   }
 
   async function fetchProgressSnapshot(
@@ -481,7 +521,7 @@ export function DashboardShell({ configuredApiOrigin }: { configuredApiOrigin?: 
       ) {
         return;
       }
-      setLoadProgress(payload);
+      applyPolledProgress(payload);
 
       if (payload.done || payload.error) {
         stopProgressPolling();
@@ -528,7 +568,15 @@ export function DashboardShell({ configuredApiOrigin }: { configuredApiOrigin?: 
     }
     stopProgressPolling(true);
     // Commit the workspace and terminal progress together so success never describes stale UI.
+    if (
+      dashboard?.viewer.id !== payload.viewer.id ||
+      dashboard.venue.venueId !== payload.venue.venueId ||
+      JSON.stringify(dashboard.paperAccessIssues) !== JSON.stringify(payload.paperAccessIssues)
+    ) {
+      setAccessWarning("collapsed");
+    }
     setDashboard(payload);
+    setExportError(null);
     setViewer(payload.viewer);
     setVenueId(trimmedVenueId);
     setActiveTab((current) => {
@@ -544,9 +592,10 @@ export function DashboardShell({ configuredApiOrigin }: { configuredApiOrigin?: 
       done: true,
       error: null
     });
-    window.sessionStorage.setItem(VENUE_STORAGE_KEY, trimmedVenueId);
-    window.sessionStorage.setItem(VIEWER_STORAGE_KEY, JSON.stringify(payload.viewer));
-    setRecentVenueIds((currentVenueIds) => addRecentVenueId(trimmedVenueId, currentVenueIds));
+    saveSession(payload.viewer, trimmedVenueId);
+    const recent = addRecentVenueId(trimmedVenueId, readRecentVenueIds(payload.viewer.id));
+    writeRecentVenueIds(payload.viewer.id, recent);
+    setRecentVenueIds(recent);
   }
 
   async function requestCachedDashboard(
@@ -602,7 +651,7 @@ export function DashboardShell({ configuredApiOrigin }: { configuredApiOrigin?: 
       }
       if (progress && isCurrentProgress(progress, loadId)) {
         sawCurrentProgress = true;
-        setLoadProgress(progress);
+        applyPolledProgress(progress);
 
         if (progress.error) {
           throw new Error(progress.error);
@@ -652,7 +701,7 @@ export function DashboardShell({ configuredApiOrigin }: { configuredApiOrigin?: 
         return null;
       }
       if (progress && isCurrentProgress(progress, loadId)) {
-        setLoadProgress(progress);
+        applyPolledProgress(progress);
 
         if (progress.error) {
           throw new Error(progress.error);
@@ -691,7 +740,6 @@ export function DashboardShell({ configuredApiOrigin }: { configuredApiOrigin?: 
       setVenueId(trimmedVenueId);
       setActiveTab("papers");
       setExportError(null);
-      window.sessionStorage.setItem(VENUE_STORAGE_KEY, trimmedVenueId);
     }
 
     setIsLoadingDashboard(true);
@@ -799,9 +847,9 @@ export function DashboardShell({ configuredApiOrigin }: { configuredApiOrigin?: 
     }
   }
 
-  async function handleLogin(username: string, password: string, nextVenueId: string) {
-    if (!username || !password || !nextVenueId.trim()) {
-      setAuthError("Enter your OpenReview email, password, and venue ID.");
+  async function handleLogin(username: string, password: string) {
+    if (!username || !password) {
+      setAuthError("Enter your OpenReview email and password.");
       return;
     }
 
@@ -829,11 +877,9 @@ export function DashboardShell({ configuredApiOrigin }: { configuredApiOrigin?: 
       }
 
       const nextViewer = await parseJson<ViewerInfo>(timedResponse);
-      startTransition(() => {
-        setViewer(nextViewer);
-      });
-      window.sessionStorage.setItem(VIEWER_STORAGE_KEY, JSON.stringify(nextViewer));
-      await requestDashboard(nextVenueId, false);
+      setViewer(nextViewer);
+      setRecentVenueIds(readRecentVenueIds(nextViewer.id));
+      saveSession(nextViewer);
     } catch (nextError) {
       setAuthError(nextError instanceof Error ? nextError.message : "Unexpected login error.");
     } finally {
@@ -869,7 +915,69 @@ export function DashboardShell({ configuredApiOrigin }: { configuredApiOrigin?: 
     }
   }
 
-  async function handleExport() {
+  const clearClientSession = useCallback(() => {
+    stopProgressPolling(true);
+    dashboardRequest.current?.abort();
+    dashboardRequest.current = null;
+    saveSession(null);
+    setViewer(null);
+    setVenues(null);
+    setVenueError(null);
+    setVenueId("");
+    setRecentVenueIds([]);
+    setActiveTab("papers");
+    setDashboard(null);
+    setLoadProgress(null);
+    setAuthError(null);
+    setDashboardError(null);
+  }, [stopProgressPolling]);
+
+  const handleSessionExpired = useCallback((loadId?: string) => {
+    if (loadId && activeLoadId.current !== loadId) {
+      return;
+    }
+    clearClientSession();
+    setAuthError("Your OpenReview session expired. Sign in again to continue.");
+    setIsLoadingDashboard(false);
+  }, [clearClientSession]);
+
+  const openOnlyVenue = useEffectEvent((id: string) => {
+    void requestDashboard(id, false);
+  });
+
+  useEffect(() => {
+    if (!viewer || venues !== null || isLoggingOut) return;
+    const controller = new AbortController();
+    let cancelled = false;
+    async function discover() {
+      try {
+        const result = await fetchVenues(configuredApiOrigin, controller);
+        if (cancelled) return;
+        if (result.viewer.id !== viewer?.id) {
+          setRecentVenueIds(readRecentVenueIds(result.viewer.id));
+          saveSession(result.viewer);
+        }
+        setViewer(result.viewer);
+        setVenues(result.venues);
+        if (result.venues.length === 1) openOnlyVenue(result.venues[0].venueId);
+      } catch (error) {
+        if (cancelled) return;
+        if (error instanceof SessionExpiredError) {
+          handleSessionExpired();
+          return;
+        }
+        setVenueError(error instanceof Error ? error.message : "Could not retrieve your venues.");
+        setVenues([]);
+      }
+    }
+    void discover();
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [viewer, venues, configuredApiOrigin, handleSessionExpired, isLoggingOut]);
+
+  const handleExport = useCallback(async () => {
     if (!dashboard) {
       setExportError("Load a venue before exporting.");
       return;
@@ -919,28 +1027,7 @@ export function DashboardShell({ configuredApiOrigin }: { configuredApiOrigin?: 
     } finally {
       setIsExporting(false);
     }
-  }
-
-  function handleSessionExpired(loadId?: string) {
-    if (loadId && activeLoadId.current !== loadId) {
-      return;
-    }
-    clearClientSession();
-    setAuthError("Your OpenReview session expired. Sign in again to continue.");
-    setIsLoadingDashboard(false);
-  }
-
-  function clearClientSession() {
-    stopProgressPolling(true);
-    dashboardRequest.current?.abort();
-    dashboardRequest.current = null;
-    window.sessionStorage.removeItem(VIEWER_STORAGE_KEY);
-    setViewer(null);
-    setDashboard(null);
-    setLoadProgress(null);
-    setAuthError(null);
-    setDashboardError(null);
-  }
+  }, [configuredApiOrigin, dashboard, handleSessionExpired]);
 
   function handleLoadOrRefresh(nextVenueId: string) {
     void requestDashboard(
@@ -954,11 +1041,11 @@ export function DashboardShell({ configuredApiOrigin }: { configuredApiOrigin?: 
 
   const loadedDashboard =
     dashboard?.venue.venueId.trim() === venueId.trim() ? dashboard : null;
+  const accessIssues = loadedDashboard?.paperAccessIssues ?? [];
   const isBusy = isAuthenticating || isLoadingDashboard || isLoggingOut;
   const visibleTabs = loadedDashboard?.venue.stage === "Commitment Stage" ? COMMITMENT_TABS : TABS;
   const selectedTab = visibleTabs.some((tab) => tab.key === activeTab) ? activeTab : "papers";
-  const venueStage = loadedDashboard?.venue.stage ?? getVenueStage(venueId);
-  const showWorkspaceLoadPrompt = Boolean(
+  const showVenueChooser = Boolean(
     hasRestoredSession && viewer && !loadedDashboard && !isLoadingDashboard
   );
   let loadStatusAnnouncement = "";
@@ -978,6 +1065,11 @@ export function DashboardShell({ configuredApiOrigin }: { configuredApiOrigin?: 
         <header className="shell-header">
           <Toolbar
             activeTab={selectedTab}
+            dismissedWarning={
+              accessIssues.length > 0 && accessWarning === "dismissed"
+                ? { count: accessIssues.length, onReopen: () => setAccessWarning("expanded") }
+                : undefined
+            }
             isBusy={isBusy}
             isLoadingDashboard={isLoadingDashboard}
             isLoggingOut={isLoggingOut}
@@ -988,8 +1080,9 @@ export function DashboardShell({ configuredApiOrigin }: { configuredApiOrigin?: 
             recentVenueIds={recentVenueIds}
             showTabs={viewer && loadedDashboard ? true : false}
             tabs={visibleTabs}
-            venueId={venueId}
-            venueStage={venueStage}
+            venueId={loadedDashboard?.venue.venueId ?? ""}
+            venues={venues ?? []}
+            venueStage={loadedDashboard?.venue.stage}
             viewer={viewer}
           />
         </header>
@@ -1000,61 +1093,49 @@ export function DashboardShell({ configuredApiOrigin }: { configuredApiOrigin?: 
           </p>
 
           {hasRestoredSession && !viewer ? (
-            <LoginPanel
-              error={authError}
-              isBusy={isAuthenticating}
-              onLogin={handleLogin}
-              onVenueIdChange={(value) => {
-                setVenueId(value);
-                window.sessionStorage.setItem(VENUE_STORAGE_KEY, value);
-              }}
-              recentVenueIds={recentVenueIds}
-              venueId={venueId}
-            />
+            <LoginPanel error={authError} isBusy={isAuthenticating} onLogin={handleLogin} />
           ) : null}
 
-          {viewer && loadProgress && (!loadProgress.done || loadProgress.error) ? (
+          {viewer && !showVenueChooser && loadProgress && (!loadProgress.done || loadProgress.error) ? (
             <LoadProgressPanel progress={loadProgress} />
           ) : null}
 
-          {dashboardError ? <div className="error-banner">{dashboardError}</div> : null}
+          {!showVenueChooser && dashboardError ? <div className="error-banner">{dashboardError}</div> : null}
 
-          {showWorkspaceLoadPrompt ? (
-            <section
-              aria-describedby="workspace-load-description"
-              aria-labelledby="workspace-load-title"
-              className="empty-state workspace-load-prompt"
-            >
-              <EmptyStateIcon />
-              <p className="eyebrow">Venue workspace</p>
-              <h2 id="workspace-load-title">Reopen your workspace</h2>
-              <p id="workspace-load-description">
-                Load the saved venue to bring your dashboard back into this browser tab.
-              </p>
-              <p className="workspace-load-venue">
-                <span>Venue ID</span>
-                <strong>{venueId}</strong>
-              </p>
-              <button
-                className="primary-button workspace-load-action"
-                disabled={isBusy || !venueId.trim()}
-                onClick={() => handleLoadOrRefresh(venueId)}
-                type="button"
-              >
-                Load / Refresh
-              </button>
-            </section>
+          {showVenueChooser ? (
+            <VenueChooser
+              error={venueError}
+              initialDraft={venueId}
+              isBusy={isBusy}
+              loadError={dashboardError}
+              onRetry={() => {
+                setVenueError(null);
+                setVenues(null);
+                setDashboardError(null);
+                setLoadProgress(null);
+              }}
+              onSelect={handleLoadOrRefresh}
+              recentVenueIds={recentVenueIds}
+              venues={venues}
+            />
           ) : null}
 
           {viewer && loadedDashboard ? (
             <>
-              <PaperAccessWarning issues={loadedDashboard.paperAccessIssues ?? []} />
+              {accessIssues.length > 0 && accessWarning !== "dismissed" ? (
+                <PaperAccessWarning
+                  expanded={accessWarning === "expanded"}
+                  issues={accessIssues}
+                  onDismiss={() => setAccessWarning("dismissed")}
+                  onToggle={() => setAccessWarning(accessWarning === "expanded" ? "collapsed" : "expanded")}
+                />
+              ) : null}
               <div className="panel-stack">
                 {selectedTab === "papers" ? (
                   <PapersPanel
                     exportError={exportError}
                     isExporting={isExporting}
-                    onExport={() => void handleExport()}
+                    onExport={handleExport}
                     papers={loadedDashboard.papers}
                     totalPapers={loadedDashboard.summary.totalPapers}
                     venueStage={loadedDashboard.venue.stage}

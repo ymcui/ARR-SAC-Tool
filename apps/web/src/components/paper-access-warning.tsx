@@ -1,22 +1,23 @@
+import { ChevronDownIcon, ExclamationTriangleIcon, XMarkIcon } from "@heroicons/react/20/solid";
+
 import type { PaperAccessIssue } from "@/lib/types";
 
 type PaperAccessWarningProps = {
   issues: PaperAccessIssue[];
+  expanded: boolean;
+  onToggle: () => void;
+  onDismiss: () => void;
 };
 
 function issueDescription(reason: string) {
   if (reason === "invalid_paper_link") {
-    return "The commitment has a missing or invalid Paper Link.";
+    return "Missing or invalid Paper Link";
   }
 
-  return "The linked paper is not visible to this OpenReview account.";
+  return "Linked paper not visible to this account";
 }
 
-export function PaperAccessWarning({ issues }: PaperAccessWarningProps) {
-  if (issues.length === 0) {
-    return null;
-  }
-
+export function PaperAccessWarning({ issues, expanded, onToggle, onDismiss }: PaperAccessWarningProps) {
   const paperLabel = issues.length === 1 ? "paper" : "papers";
 
   return (
@@ -25,37 +26,57 @@ export function PaperAccessWarning({ issues }: PaperAccessWarningProps) {
       className="paper-access-warning"
       role="alert"
     >
-      <div className="paper-access-warning-copy">
-        <p className="eyebrow">Access warning</p>
+      <div className="paper-access-warning-bar">
+        <ExclamationTriangleIcon aria-hidden="true" className="paper-access-warning-icon" />
         <h2 id="paper-access-warning-title">
           {issues.length} assigned {paperLabel} could not be loaded
         </h2>
-        <p>
-          All other accessible papers are shown. Ask Program Chairs to verify each Paper Link and
-          ensure your OpenReview account is included in the linked paper&apos;s readers.
-        </p>
+        <button
+          aria-controls="paper-access-warning-details"
+          aria-expanded={expanded}
+          autoFocus={expanded}
+          className="paper-access-warning-toggle"
+          onClick={onToggle}
+          type="button"
+        >
+          {expanded ? "Hide details" : "Details"}
+          <ChevronDownIcon aria-hidden="true" />
+        </button>
+        <button
+          aria-label="Dismiss access warning"
+          className="paper-access-warning-dismiss"
+          onClick={onDismiss}
+          title="Dismiss access warning"
+          type="button"
+        >
+          <XMarkIcon aria-hidden="true" />
+        </button>
       </div>
 
-      <ul className="paper-access-warning-list">
-        {issues.map((issue) => (
-          <li className="paper-access-warning-item" key={`${issue.paperNumber}-${issue.reason}`}>
-            <div>
+      <div hidden={!expanded} id="paper-access-warning-details">
+        <p>
+          All other accessible papers are shown. Ask Program Chairs to check the Paper Links and
+          your OpenReview read permissions.
+        </p>
+        <ul className="paper-access-warning-list">
+          {issues.map((issue) => (
+            <li className="paper-access-warning-item" key={`${issue.paperNumber}-${issue.reason}`}>
               <strong>Paper {issue.paperNumber}</strong>
               <span>{issueDescription(issue.reason)}</span>
-            </div>
-            <div className="paper-access-warning-actions">
-              <a href={issue.commitmentUrl} rel="noreferrer" target="_blank">
-                Open commitment
-              </a>
-              {issue.forumUrl ? (
-                <a href={issue.forumUrl} rel="noreferrer" target="_blank">
-                  Check linked paper
+              <div className="paper-access-warning-actions">
+                <a href={issue.commitmentUrl} rel="noreferrer" target="_blank">
+                  Open commitment
                 </a>
-              ) : null}
-            </div>
-          </li>
-        ))}
-      </ul>
+                {issue.forumUrl ? (
+                  <a href={issue.forumUrl} rel="noreferrer" target="_blank">
+                    Check linked paper
+                  </a>
+                ) : null}
+              </div>
+            </li>
+          ))}
+        </ul>
+      </div>
     </section>
   );
 }

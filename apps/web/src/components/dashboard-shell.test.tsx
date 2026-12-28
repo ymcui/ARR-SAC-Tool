@@ -4,7 +4,9 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import userEvent from "@testing-library/user-event";
 
 import { DashboardShell } from "@/components/dashboard-shell";
-import type { DashboardResponse } from "@/lib/types";
+import * as progressPanel from "@/components/load-progress-panel";
+import * as format from "@/lib/format";
+import type { DashboardResponse, VenueOption } from "@/lib/types";
 import { GITHUB_CHANGELOG_URL, GITHUB_PACKAGE_URL, GITHUB_REPOSITORY_URL, LOCAL_APP_VERSION } from "@/lib/version";
 
 function createResponse(data: unknown, ok = true, status = 200): Response {
@@ -18,7 +20,7 @@ function createResponse(data: unknown, ok = true, status = 200): Response {
 function createFetchMock(...responses: Response[]) {
   const pendingResponses = [...responses];
 
-  return vi.fn(async (input: RequestInfo | URL) => {
+  return vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
     if (String(input) === GITHUB_PACKAGE_URL) {
       return createResponse({ version: "2.1.2" });
     }
@@ -133,7 +135,7 @@ const dashboardFixture: DashboardResponse = {
   }
 };
 
-const commitmentDashboardFixture: DashboardResponse = {
+const commitmentDashboardFixture = {
   ...dashboardFixture,
   venue: {
     venueId: "aclweb.org/ACL/2026/Conference",
@@ -157,13 +159,28 @@ const commitmentDashboardFixture: DashboardResponse = {
     }
   ],
   areaChairs: []
+} satisfies DashboardResponse;
+
+const march: VenueOption = {
+  venueId: dashboardFixture.venue.venueId,
+  name: "ARR 2026 March",
+  role: "SAC",
+  stage: "ARR Stage"
 };
+const acl: VenueOption = {
+  venueId: commitmentDashboardFixture.venue.venueId,
+  name: "ACL 2026",
+  role: "AC",
+  stage: "Commitment Stage"
+};
+const historyKey = `arr-sac-dashboard.recent-venues:${dashboardFixture.viewer.id}`;
+
+function discovery(venues = [march], viewer = dashboardFixture.viewer) {
+  return createResponse({ viewer, venues });
+}
 
 function restoreViewer() {
-  window.sessionStorage.setItem(
-    "arr-sac-dashboard.viewer",
-    JSON.stringify(dashboardFixture.viewer)
-  );
+  window.sessionStorage.setItem("arr-sac-dashboard.viewer", JSON.stringify(dashboardFixture.viewer));
 }
 
 async function openAccountMenu(user: ReturnType<typeof userEvent.setup>) {
@@ -171,21 +188,20 @@ async function openAccountMenu(user: ReturnType<typeof userEvent.setup>) {
   if (trigger.getAttribute("aria-expanded") !== "true") {
     await user.click(trigger);
   }
-  return screen.getByLabelText("Venue ID");
+  return screen.getByRole("dialog", { name: /account and venue settings/i });
 }
 
-async function signInAndLoad(
-  user: ReturnType<typeof userEvent.setup>,
-  venueId = dashboardFixture.venue.venueId
-) {
-  const venueInput = screen.getByLabelText<HTMLInputElement>("Venue ID");
-  if (venueInput.value !== venueId) {
-    await user.clear(venueInput);
-    await user.type(venueInput, venueId);
+async function openManualVenue(user: ReturnType<typeof userEvent.setup>) {
+  if (!screen.queryByRole("combobox", { name: "Venue ID" })) {
+    await user.click(await screen.findByRole("button", { name: /enter venue id manually/i }));
   }
+  return screen.getByRole<HTMLInputElement>("combobox", { name: "Venue ID" });
+}
+
+async function signIn(user: ReturnType<typeof userEvent.setup>) {
   await user.type(screen.getByLabelText(/openreview email/i), "demo@example.com");
   await user.type(screen.getByLabelText(/password/i), "secret");
-  await user.click(screen.getByRole("button", { name: /sign in & load venue/i }));
+  await user.click(screen.getByRole("button", { name: "Sign in" }));
 }
 
 describe("DashboardShell", () => {
@@ -193,7 +209,7 @@ describe("DashboardShell", () => {
     const markup = renderToString(createElement(DashboardShell));
 
     expect(markup).not.toContain("login-panel");
-    expect(markup).not.toContain("Sign in &amp; load venue");
+    expect(markup).not.toContain("Sign in");
   });
 
   it.each([
@@ -225,26 +241,167 @@ describe("DashboardShell", () => {
     expect(window.sessionStorage.getItem("arr-sac-dashboard.viewer")).toBeNull();
   });
 
-  it("offers persisted recent venues from the login-page venue selector", async () => {
-    window.localStorage.setItem(
-      "arr-sac-dashboard.recent-venues",
-      JSON.stringify(["aclweb.org/ACL/2026/Conference", "aclweb.org/ACL/ARR/2026/March"])
+  it("groups venues by stage, pins the last venue within its stage and loads only the selection", async () => {
+    const may = { ...march, name: "ARR 2026 May", venueId: "aclweb.org/ACL/ARR/2026/May" };
+    window.localStorage.setItem(historyKey, JSON.stringify([march.venueId]));
+    const fetchMock = createFetchMock(
+      createResponse(dashboardFixture.viewer),
+      discovery([acl, may, march]),
+      createResponse(dashboardFixture),
+      createResponse(commitmentDashboardFixture)
     );
-    vi.stubGlobal("fetch", createFetchMock());
-
-    render(createElement(DashboardShell));
-
+    vi.stubGlobal("fetch", fetchMock);
+    render(<DashboardShell />);
     const user = userEvent.setup();
-    const venueInput = await screen.findByRole("combobox", { name: "Venue ID" });
-    await user.clear(venueInput);
 
-    expect(screen.getByRole("listbox")).toBeInTheDocument();
-    await user.click(screen.getByRole("option", { name: "aclweb.org/ACL/2026/Conference" }));
+    expect(screen.queryByLabelText("Venue ID")).not.toBeInTheDocument();
+    expect(screen.queryByText(march.name)).not.toBeInTheDocument();
+    await signIn(user);
 
-    expect(venueInput).toHaveValue("aclweb.org/ACL/2026/Conference");
-    expect(window.sessionStorage.getItem("arr-sac-dashboard.venue")).toBe(
-      "aclweb.org/ACL/2026/Conference"
+    const picker = await screen.findByRole("region", { name: "Choose a venue" });
+    const arrPanel = await within(picker).findByRole("region", { name: march.stage });
+    const commitmentPanel = within(picker).getByRole("region", { name: acl.stage });
+    const choices = within(arrPanel).getAllByRole("button");
+    expect(choices).toHaveLength(2);
+    expect(choices[0]).toHaveTextContent(march.name);
+    expect(choices[0]).toHaveTextContent("Last used");
+    expect(choices[0]).toHaveAccessibleDescription(march.stage);
+    expect(choices[0]).toHaveTextContent(march.role);
+    expect(choices[1]).toHaveTextContent(may.name);
+    const conference = within(commitmentPanel).getByRole("button");
+    expect(conference).toHaveTextContent(acl.name);
+    expect(conference).toHaveAccessibleDescription(acl.stage);
+    expect(conference).toHaveTextContent(acl.role);
+    expect(within(picker).queryByLabelText("Venue ID")).not.toBeInTheDocument();
+    expect(screen.queryByRole("tab", { name: "Papers" })).not.toBeInTheDocument();
+    const sessionCalls = appFetchCalls(fetchMock);
+    expect(sessionCalls.map(([input]) => apiRequestPath(input))).toEqual([
+      "/api/session/login",
+      "/api/session/venues"
+    ]);
+    expect(JSON.parse(String(sessionCalls[0][1]?.body))).toEqual({
+      username: "demo@example.com",
+      password: "secret"
+    });
+    expect(sessionCalls[1][1]?.credentials).toBe("include");
+    expect(sessionCalls[1][1]?.method ?? "GET").toBe("GET");
+
+    await user.click(choices[0]);
+    expect(await screen.findByRole("tab", { name: "Alerts" })).toBeVisible();
+    const menu = await openAccountMenu(user);
+    const current = within(menu).getByRole("button", { name: /ARR 2026 March/i });
+    expect(current).toBeDisabled();
+    expect(current).toHaveAttribute("aria-current", "true");
+    await user.click(within(menu).getByRole("button", { name: /ACL 2026/i }));
+    expect(await screen.findByRole("tab", { name: "Recommendation" })).toBeVisible();
+    expect(screen.queryByRole("tab", { name: "Alerts" })).not.toBeInTheDocument();
+
+    const calls = appFetchCalls(fetchMock).slice(2).map(([input]) => new URL(String(input), window.location.origin));
+    expect(calls.map((url) => url.pathname)).toEqual(["/api/dashboard", "/api/dashboard"]);
+    expect(calls.map((url) => url.searchParams.get("venueId"))).toEqual([march.venueId, acl.venueId]);
+    expect(calls.map((url) => url.searchParams.get("refresh"))).toEqual(["0", "0"]);
+    expect(JSON.parse(window.localStorage.getItem(historyKey) ?? "[]")).toEqual([acl.venueId, march.venueId]);
+  });
+
+  it("shows only the matching stage when all venues are conferences", async () => {
+    const emnlp = { ...acl, name: "EMNLP 2026", venueId: "EMNLP/2026/Conference" };
+    restoreViewer();
+    window.localStorage.setItem(historyKey, JSON.stringify([acl.venueId]));
+    vi.stubGlobal("fetch", createFetchMock(discovery([emnlp, acl])));
+    render(<DashboardShell />);
+
+    const panel = await screen.findByRole("region", { name: acl.stage });
+    expect(screen.queryByRole("region", { name: march.stage })).not.toBeInTheDocument();
+    const choices = within(panel).getAllByRole("button");
+    expect(choices[0]).toHaveTextContent(acl.name);
+    expect(choices[0]).toHaveTextContent("Last used");
+    expect(choices[1]).toHaveTextContent(emnlp.name);
+  });
+
+  it.each([
+    ["no matching venues", discovery([])],
+    ["a discovery failure", createResponse({ detail: "OpenReview unavailable." }, false, 503)]
+  ])("permits a manual venue after %s without another sign-in", async (_case, response) => {
+    const fetchMock = createFetchMock(
+      createResponse(dashboardFixture.viewer),
+      response,
+      createResponse(dashboardFixture)
     );
+    vi.stubGlobal("fetch", fetchMock);
+    render(<DashboardShell />);
+    const user = userEvent.setup();
+    await signIn(user);
+
+    const input = await openManualVenue(user);
+    await user.clear(input);
+    await user.type(input, ` ${march.venueId} `);
+    expect(appFetchCalls(fetchMock)).toHaveLength(2);
+    expect(window.sessionStorage.getItem("arr-sac-dashboard.venue")).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Load venue" }));
+    expect(await screen.findByRole("button", { name: "42" })).toBeVisible();
+    const urls = appFetchCalls(fetchMock).map(([input]) => new URL(String(input), window.location.origin));
+    expect(urls.map((url) => url.pathname)).toEqual(["/api/session/login", "/api/session/venues", "/api/dashboard"]);
+    expect(urls[2].searchParams.get("venueId")).toBe(march.venueId);
+    expect(window.sessionStorage.getItem("arr-sac-dashboard.venue")).toBe(march.venueId);
+  });
+
+  it("retries venue discovery without signing in twice or guessing a venue", async () => {
+    const fetchMock = createFetchMock(
+      createResponse(dashboardFixture.viewer),
+      createResponse({ detail: "OpenReview unavailable." }, false, 503),
+      discovery(),
+      createResponse(dashboardFixture)
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    render(<DashboardShell />);
+    const user = userEvent.setup();
+    await signIn(user);
+
+    const retry = await screen.findByRole("button", { name: "Retry" });
+    expect(screen.queryByRole("tab", { name: "Papers" })).not.toBeInTheDocument();
+    await user.click(retry);
+
+    expect(await screen.findByRole("button", { name: "42" })).toBeVisible();
+    expect(appFetchCalls(fetchMock).map(([input]) => new URL(String(input), window.location.origin).pathname))
+      .toEqual(["/api/session/login", "/api/session/venues", "/api/session/venues", "/api/dashboard"]);
+  });
+
+  it("clears an expired session during discovery without requesting papers", async () => {
+    restoreViewer();
+    window.sessionStorage.setItem("arr-sac-dashboard.venue", march.venueId);
+    const fetchMock = createFetchMock(createResponse({}, false, 401));
+    vi.stubGlobal("fetch", fetchMock);
+    render(<DashboardShell />);
+
+    expect(await screen.findByRole("region", { name: "Sign in" })).toBeVisible();
+    expect(screen.getByText(/session expired/i)).toBeVisible();
+    expect(window.sessionStorage.getItem("arr-sac-dashboard.viewer")).toBeNull();
+    expect(window.sessionStorage.getItem("arr-sac-dashboard.venue")).toBeNull();
+    expect(appFetchCalls(fetchMock).map(([input]) => apiRequestPath(input))).toEqual(["/api/session/venues"]);
+  });
+
+  it("does not reopen a venue if discovery completes after logout", async () => {
+    restoreViewer();
+    let resolveDiscovery!: (response: Response) => void;
+    const pending = new Promise<Response>((resolve) => { resolveDiscovery = resolve; });
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input) === GITHUB_PACKAGE_URL) return createResponse({ version: LOCAL_APP_VERSION });
+      if (apiRequestPath(input) === "/api/session/venues") return pending;
+      if (apiRequestPath(input) === "/api/session/logout") return createResponse({ status: "ok" });
+      throw new Error(`Unexpected request: ${input}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    render(<DashboardShell />);
+    const user = userEvent.setup();
+    await openAccountMenu(user);
+    await user.click(screen.getByRole("button", { name: "Logout" }));
+    expect(await screen.findByRole("region", { name: "Sign in" })).toBeVisible();
+
+    await act(async () => { resolveDiscovery(discovery()); });
+    expect(screen.getByRole("region", { name: "Sign in" })).toBeVisible();
+    expect(window.sessionStorage.getItem("arr-sac-dashboard.viewer")).toBeNull();
+    expect(fetchMock.mock.calls.some(([input]) => apiRequestPath(input).startsWith("/api/dashboard?"))).toBe(false);
   });
 
   it("accepts a restored viewer with an empty fullname and falls back to its profile id", async () => {
@@ -253,7 +410,7 @@ describe("DashboardShell", () => {
       "arr-sac-dashboard.viewer",
       JSON.stringify(viewerWithoutFullname)
     );
-    vi.stubGlobal("fetch", createFetchMock());
+    vi.stubGlobal("fetch", createFetchMock(discovery([], viewerWithoutFullname)));
 
     render(createElement(DashboardShell));
 
@@ -266,53 +423,53 @@ describe("DashboardShell", () => {
     );
   });
 
-  it.each([
-    ["the saved venue", dashboardFixture.venue.venueId],
-    ["the default venue when none was saved", null]
-  ])("offers a direct way to reopen %s after a browser refresh", async (_description, savedVenue) => {
+  it("revalidates a restored session and automatically loads its only venue", async () => {
     restoreViewer();
-    if (savedVenue) {
-      window.sessionStorage.setItem("arr-sac-dashboard.venue", savedVenue);
-    }
-    const expectedVenue = savedVenue ?? "EMNLP/2026/Conference";
-    const expectedDashboard: DashboardResponse = {
-      ...dashboardFixture,
-      venue: {
-        ...dashboardFixture.venue,
-        venueId: expectedVenue
-      }
-    };
-    const fetchMock = createFetchMock(createResponse(expectedDashboard));
+    window.sessionStorage.setItem("arr-sac-dashboard.venue", acl.venueId);
+    const fetchMock = createFetchMock(discovery(), createResponse(dashboardFixture));
     vi.stubGlobal("fetch", fetchMock);
 
-    render(createElement(DashboardShell));
-
-    const prompt = await screen.findByRole("region", { name: "Reopen your workspace" });
-    expect(within(prompt).getByText(expectedVenue)).toBeInTheDocument();
-    expect(screen.queryByRole("region", { name: "Sign in" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("tab", { name: "Papers" })).not.toBeInTheDocument();
-    expect(appFetchCalls(fetchMock)).toHaveLength(0);
-
-    const user = userEvent.setup();
-    await user.click(within(prompt).getByRole("button", { name: "Load / Refresh" }));
+    render(<DashboardShell />);
 
     expect(await screen.findByText("Paper workspace")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "42" })).toBeInTheDocument();
-    expect(screen.queryByRole("region", { name: "Reopen your workspace" })).not.toBeInTheDocument();
-
-    const dashboardCalls = appFetchCalls(fetchMock);
-    expect(dashboardCalls).toHaveLength(1);
-    const dashboardUrl = new URL(String(dashboardCalls[0][0]), window.location.origin);
+    expect(screen.queryByRole("region", { name: "Choose a venue" })).not.toBeInTheDocument();
+    const calls = appFetchCalls(fetchMock);
+    expect(calls).toHaveLength(2);
+    expect(apiRequestPath(calls[0][0])).toBe("/api/session/venues");
+    const dashboardUrl = new URL(String(calls[1][0]), window.location.origin);
     expect(dashboardUrl.pathname).toBe("/api/dashboard");
-    expect(dashboardUrl.searchParams.get("venueId")).toBe(expectedVenue);
+    expect(dashboardUrl.searchParams.get("venueId")).toBe(march.venueId);
     expect(dashboardUrl.searchParams.get("refresh")).toBe("0");
     expect(dashboardUrl.searchParams.get("loadId")).toBeTruthy();
-    expect(window.sessionStorage.getItem("arr-sac-dashboard.venue")).toBe(expectedVenue);
+    expect(window.sessionStorage.getItem("arr-sac-dashboard.venue")).toBe(march.venueId);
   });
 
-  it("signs in and loads the selected venue in one action", async () => {
+  it("keeps multiple venues available on restore without loading saved or default data", async () => {
+    restoreViewer();
+    window.sessionStorage.setItem("arr-sac-dashboard.venue", acl.venueId);
+    const fetchMock = createFetchMock(discovery([acl, march]), createResponse(commitmentDashboardFixture));
+    vi.stubGlobal("fetch", fetchMock);
+    render(<DashboardShell />);
+    const user = userEvent.setup();
+
+    const picker = await screen.findByRole("region", { name: "Choose a venue" });
+    const button = await within(picker).findByRole("button", { name: /ACL 2026/i });
+    expect(screen.queryByRole("region", { name: "Sign in" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("tab", { name: "Papers" })).not.toBeInTheDocument();
+    expect(appFetchCalls(fetchMock).map(([input]) => apiRequestPath(input))).toEqual(["/api/session/venues"]);
+
+    await user.click(button);
+    expect(await screen.findByRole("tab", { name: "Recommendation" })).toBeVisible();
+    expect(appFetchCalls(fetchMock)).toHaveLength(2);
+    expect(new URL(String(appFetchCalls(fetchMock)[1][0]), window.location.origin).searchParams.get("venueId"))
+      .toBe(acl.venueId);
+  });
+
+  it("signs in, discovers a single venue, then opens it automatically", async () => {
     const fetchMock = createFetchMock(
       createResponse(dashboardFixture.viewer),
+      discovery(),
       createResponse(dashboardFixture),
       createResponse(dashboardFixture)
     );
@@ -328,13 +485,13 @@ describe("DashboardShell", () => {
     );
     expect(screen.getByText(`v${LOCAL_APP_VERSION}`)).toBeInTheDocument();
     expect(screen.getByRole("region", { name: "Sign in" })).toBeInTheDocument();
-    expect(screen.getByLabelText("Venue ID")).toHaveValue("EMNLP/2026/Conference");
-    expect(screen.getByText("Commitment Stage")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Venue ID")).not.toBeInTheDocument();
+    expect(screen.queryByText("Commitment Stage")).not.toBeInTheDocument();
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     const loadStatus = screen.getByRole("status");
     expect(loadStatus).toBeEmptyDOMElement();
 
-    await signInAndLoad(user);
+    await signIn(user);
 
     const accountTrigger = await screen.findByRole("button", { name: "Test SAC" });
     expect(accountTrigger).toHaveAttribute("aria-haspopup", "dialog");
@@ -359,27 +516,23 @@ describe("DashboardShell", () => {
       "Venue loading complete. Loaded 1 papers for this SAC batch."
     );
 
-    await waitFor(() => {
-      expect(appFetchCalls(fetchMock)).toHaveLength(2);
-    });
-    expect(String(appFetchCalls(fetchMock)[1][0])).toContain("refresh=0");
-    await waitFor(() => {
-      expect(JSON.parse(window.localStorage.getItem("arr-sac-dashboard.recent-venues") || "[]")).toEqual([
-        "aclweb.org/ACL/ARR/2026/March",
-        "EMNLP/2026/Conference"
-      ]);
-    });
+    const calls = appFetchCalls(fetchMock).map(([input]) => new URL(String(input), window.location.origin));
+    expect(calls.map((url) => url.pathname)).toEqual(["/api/session/login", "/api/session/venues", "/api/dashboard"]);
+    expect(calls[2].searchParams.get("venueId")).toBe(march.venueId);
+    expect(calls[2].searchParams.get("refresh")).toBe("0");
+    expect(JSON.parse(window.localStorage.getItem(historyKey) ?? "[]")).toEqual([march.venueId]);
     await user.click(accountTrigger);
     expect(accountTrigger).toHaveAttribute("aria-expanded", "true");
     expect(await screen.findByRole("dialog", { name: /account and venue settings/i })).toBeInTheDocument();
-    expect(screen.getByLabelText("Venue ID")).toHaveValue("aclweb.org/ACL/ARR/2026/March");
+    expect(screen.queryByLabelText("Venue ID")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /enter venue id manually/i })).toBeEnabled();
     expect(screen.getByRole("button", { name: /^logout$/i })).toBeInTheDocument();
     expect(await screen.findByRole("button", { name: /load \/ refresh/i })).toBeEnabled();
     await user.click(screen.getByRole("button", { name: /load \/ refresh/i }));
     await waitFor(() => {
-      expect(appFetchCalls(fetchMock)).toHaveLength(3);
+      expect(appFetchCalls(fetchMock)).toHaveLength(4);
     });
-    expect(String(appFetchCalls(fetchMock)[2][0])).toContain("refresh=1");
+    expect(String(appFetchCalls(fetchMock)[3][0])).toContain("refresh=1");
   });
 
   it("does not announce completion before the loaded workspace commits", async () => {
@@ -394,6 +547,9 @@ describe("DashboardShell", () => {
       const url = String(input);
       if (url === GITHUB_PACKAGE_URL) {
         return createResponse({ version: "2.1.2" });
+      }
+      if (apiRequestPath(url) === "/api/session/venues") {
+        return discovery();
       }
       if (apiRequestPath(url).startsWith("/api/dashboard/progress")) {
         return createResponse({
@@ -437,14 +593,10 @@ describe("DashboardShell", () => {
     );
 
     try {
-      const user = userEvent.setup();
-      await openAccountMenu(user);
-      const accountDialog = screen.getByRole("dialog", { name: /account and venue settings/i });
-      await user.click(within(accountDialog).getByRole("button", { name: /load \/ refresh/i }));
       expect(
         await screen.findByRole("progressbar", { name: "Venue load progress" })
       ).toBeInTheDocument();
-      expect(screen.queryByRole("region", { name: "Reopen your workspace" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("region", { name: "Choose a venue" })).not.toBeInTheDocument();
       commits.length = 0;
 
       await act(async () => {
@@ -483,13 +635,14 @@ describe("DashboardShell", () => {
       "fetch",
       createFetchMock(
         createResponse(summaryTotalsDashboard.viewer),
+        discovery(),
         createResponse(summaryTotalsDashboard)
       )
     );
     render(createElement(DashboardShell));
     const user = userEvent.setup();
 
-    await signInAndLoad(user);
+    await signIn(user);
 
     expect(await screen.findByLabelText("17 papers")).toHaveTextContent("17");
     expect(screen.queryByLabelText("1 papers")).not.toBeInTheDocument();
@@ -503,6 +656,7 @@ describe("DashboardShell", () => {
   it("uses the direct API origin for local dev pages instead of the Next rewrite proxy", async () => {
     const fetchMock = createFetchMock(
       createResponse(dashboardFixture.viewer),
+      discovery(),
       createResponse(dashboardFixture)
     );
 
@@ -511,35 +665,38 @@ describe("DashboardShell", () => {
     render(createElement(DashboardShell));
 
     const user = userEvent.setup();
-    await signInAndLoad(user);
+    await signIn(user);
 
     expect(await screen.findByRole("button", { name: "42" })).toBeInTheDocument();
 
     const requestUrls = appFetchCalls(fetchMock).map(([input]) => String(input));
     expect(requestUrls[0]).toBe("http://127.0.0.1:8001/api/session/login");
-    expect(requestUrls[1]).toContain("http://127.0.0.1:8001/api/dashboard?");
-    expect(requestUrls[1]).toContain("refresh=0");
+    expect(requestUrls[1]).toBe("http://127.0.0.1:8001/api/session/venues");
+    expect(requestUrls[2]).toContain("http://127.0.0.1:8001/api/dashboard?");
+    expect(requestUrls[2]).toContain("refresh=0");
   });
 
   it("uses the runtime API origin provided by the server page for local pages", async () => {
     const fetchMock = createFetchMock(
       createResponse(dashboardFixture.viewer),
+      discovery(),
       createResponse(dashboardFixture)
     );
 
     vi.stubGlobal("fetch", fetchMock);
 
-    render(createElement(DashboardShell, { configuredApiOrigin: "http://127.0.0.1:8124" }));
+    render(<DashboardShell configuredApiOrigin="http://127.0.0.1:8124" />);
 
     const user = userEvent.setup();
-    await signInAndLoad(user);
+    await signIn(user);
 
     expect(await screen.findByRole("button", { name: "42" })).toBeInTheDocument();
 
     const requestUrls = appFetchCalls(fetchMock).map(([input]) => String(input));
     expect(requestUrls[0]).toBe("http://127.0.0.1:8124/api/session/login");
-    expect(requestUrls[1]).toContain("http://127.0.0.1:8124/api/dashboard?");
-    expect(requestUrls[1]).toContain("refresh=0");
+    expect(requestUrls[1]).toBe("http://127.0.0.1:8124/api/session/venues");
+    expect(requestUrls[2]).toContain("http://127.0.0.1:8124/api/dashboard?");
+    expect(requestUrls[2]).toContain("refresh=0");
   });
 
   it("recovers a refresh when the long dashboard request disconnects after the backend finishes", async () => {
@@ -571,6 +728,9 @@ describe("DashboardShell", () => {
 
       if (apiRequestPath(url) === "/api/session/login") {
         return createResponse(dashboardFixture.viewer);
+      }
+      if (apiRequestPath(url) === "/api/session/venues") {
+        return discovery();
       }
 
       if (apiRequestPath(url).startsWith("/api/dashboard/progress")) {
@@ -618,7 +778,7 @@ describe("DashboardShell", () => {
     render(createElement(DashboardShell));
 
     const user = userEvent.setup();
-    await signInAndLoad(user);
+    await signIn(user);
 
     expect(await screen.findByRole("button", { name: "42" })).toBeInTheDocument();
 
@@ -651,6 +811,9 @@ describe("DashboardShell", () => {
       if (apiRequestPath(url) === "/api/session/login") {
         return createResponse(dashboardFixture.viewer);
       }
+      if (apiRequestPath(url) === "/api/session/venues") {
+        return discovery();
+      }
 
       if (apiRequestPath(url).startsWith("/api/dashboard/progress")) {
         return createResponse({
@@ -682,7 +845,7 @@ describe("DashboardShell", () => {
     render(createElement(DashboardShell));
 
     const user = userEvent.setup();
-    await signInAndLoad(user);
+    await signIn(user);
 
     expect(await screen.findByRole("button", { name: "42" }, { timeout: 3000 })).toBeInTheDocument();
     expect(screen.queryByText("The string did not match the expected pattern.")).not.toBeInTheDocument();
@@ -704,6 +867,9 @@ describe("DashboardShell", () => {
       }
       if (apiRequestPath(url) === "/api/session/login") {
         return createResponse(dashboardFixture.viewer);
+      }
+      if (apiRequestPath(url) === "/api/session/venues") {
+        return discovery();
       }
       if (apiRequestPath(url).startsWith("/api/dashboard/progress")) {
         return createResponse({
@@ -730,7 +896,7 @@ describe("DashboardShell", () => {
     render(createElement(DashboardShell));
     const user = userEvent.setup();
 
-    await signInAndLoad(user);
+    await signIn(user);
 
     expect(await screen.findByRole("button", { name: "42" })).toBeInTheDocument();
     expect(dashboardCalls).toBe(2);
@@ -745,6 +911,9 @@ describe("DashboardShell", () => {
         }
         if (apiRequestPath(url) === "/api/session/login") {
           return createResponse(dashboardFixture.viewer);
+        }
+        if (apiRequestPath(url) === "/api/session/venues") {
+          return discovery();
         }
         if (apiRequestPath(url).startsWith("/api/dashboard/progress")) {
           return createResponse({}, false, 401);
@@ -765,13 +934,64 @@ describe("DashboardShell", () => {
     render(createElement(DashboardShell));
     const user = userEvent.setup();
 
-    await signInAndLoad(user);
+    await signIn(user);
 
     expect(
       await screen.findByRole("region", { name: "Sign in" }, { timeout: 2500 })
     ).toBeInTheDocument();
     expect(screen.getByText(/your openreview session expired/i)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /^logout$/i })).not.toBeInTheDocument();
+  });
+
+  it("updates refresh progress without redrawing unchanged papers or identical progress", async () => {
+    const scores = vi.spyOn(format, "formatScore");
+    const progress = vi.spyOn(progressPanel, "LoadProgressPanel");
+    const fetchMock = createFetchMock(createResponse(dashboardFixture.viewer), discovery(), createResponse(dashboardFixture));
+    vi.stubGlobal("fetch", fetchMock);
+    render(<DashboardShell />);
+    const user = userEvent.setup();
+    await signIn(user);
+    await openAccountMenu(user);
+    expect(scores).toHaveBeenCalled();
+    scores.mockClear();
+
+    let loadId: string | null = null;
+    let finish!: (response: Response) => void;
+    const refresh = new Promise<Response>((resolve) => { finish = resolve; });
+    let current = 1;
+    fetchMock.mockImplementation(async (input) => {
+      const url = new URL(String(input), window.location.origin);
+      if (url.pathname === "/api/dashboard") {
+        loadId = url.searchParams.get("loadId");
+        return refresh;
+      }
+      return createResponse({
+        venueId: dashboardFixture.venue.venueId, loadId, phase: "papers",
+        message: "Scanning papers...", current, total: 3, done: false, error: null
+      });
+    });
+
+    vi.useFakeTimers();
+    try {
+      fireEvent.click(screen.getByRole("button", { name: "Load / Refresh" }));
+      const poll = () => act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+      await poll();
+      expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "1");
+      progress.mockClear();
+      await poll();
+      expect(progress).not.toHaveBeenCalled();
+      current = 2;
+      await poll();
+      expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "2");
+      expect(scores).not.toHaveBeenCalled();
+
+      const paper = { ...dashboardFixture.papers[0], paperNumber: 77 };
+      await act(async () => { finish(createResponse({ ...dashboardFixture, papers: [paper] })); });
+      expect(screen.getByRole("button", { name: "77" })).toBeVisible();
+      expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("ignores a delayed progress response after the matching dashboard load completes", async () => {
@@ -792,6 +1012,9 @@ describe("DashboardShell", () => {
       if (apiRequestPath(url) === "/api/session/login") {
         return createResponse(dashboardFixture.viewer);
       }
+      if (apiRequestPath(url) === "/api/session/venues") {
+        return discovery();
+      }
       if (apiRequestPath(url).startsWith("/api/dashboard/progress")) {
         return progressResponse;
       }
@@ -805,7 +1028,7 @@ describe("DashboardShell", () => {
     render(createElement(DashboardShell));
     const user = userEvent.setup();
 
-    await signInAndLoad(user);
+    await signIn(user);
 
     await waitFor(
       () => {
@@ -869,14 +1092,14 @@ describe("DashboardShell", () => {
         target: { value: "demo@example.com" }
       });
       fireEvent.change(screen.getByLabelText(/password/i), { target: { value: "secret" } });
-      fireEvent.click(screen.getByRole("button", { name: /sign in & load venue/i }));
+      fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
 
       await act(async () => {
         await vi.advanceTimersByTimeAsync(195000);
       });
 
       expect(screen.getByText(/login timed out/i)).toBeInTheDocument();
-      expect(screen.getByRole("button", { name: /sign in & load venue/i })).toBeEnabled();
+      expect(screen.getByRole("button", { name: "Sign in" })).toBeEnabled();
     } finally {
       vi.useRealTimers();
     }
@@ -885,20 +1108,14 @@ describe("DashboardShell", () => {
   it("aborts stalled login response bodies", async () => {
     vi.useFakeTimers();
     try {
-      let loginSignal: AbortSignal | null = null;
-      const fetchMock = vi.fn(
-        async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+      const fetchMock = vi.fn<typeof fetch>(
+        async (input) => {
           const url = String(input);
           if (url === GITHUB_PACKAGE_URL) {
             return createResponse({ version: "2.1.2" });
           }
           if (apiRequestPath(url) === "/api/session/login") {
-            loginSignal = init?.signal ?? null;
-            return {
-              ok: true,
-              status: 200,
-              json: () => new Promise<never>(() => undefined)
-            } as Response;
+            return new Response(new ReadableStream());
           }
           throw new Error(`Unexpected fetch call: ${url}`);
         }
@@ -910,16 +1127,18 @@ describe("DashboardShell", () => {
         target: { value: "demo@example.com" }
       });
       fireEvent.change(screen.getByLabelText(/password/i), { target: { value: "secret" } });
-      fireEvent.click(screen.getByRole("button", { name: /sign in & load venue/i }));
+      fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
 
       await act(async () => {
         await vi.advanceTimersByTimeAsync(15000);
       });
 
+      const loginCall = fetchMock.mock.calls.find(([input]) => apiRequestPath(input) === "/api/session/login");
+      const loginSignal = loginCall?.[1]?.signal ?? null;
       expect(loginSignal).not.toBeNull();
       expect(loginSignal?.aborted).toBe(true);
       expect(screen.getByText(/server response did not finish in time/i)).toBeInTheDocument();
-      expect(screen.getByRole("button", { name: /sign in & load venue/i })).toBeEnabled();
+      expect(screen.getByRole("button", { name: "Sign in" })).toBeEnabled();
     } finally {
       vi.useRealTimers();
     }
@@ -928,7 +1147,6 @@ describe("DashboardShell", () => {
   it("bounds stalled progress response bodies and aborts the poll", async () => {
     vi.useFakeTimers();
     try {
-      let progressSignal: AbortSignal | null = null;
       const fetchMock = vi.fn(
         async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
           const url = String(input);
@@ -938,18 +1156,12 @@ describe("DashboardShell", () => {
           if (apiRequestPath(url) === "/api/session/login") {
             return createResponse(dashboardFixture.viewer);
           }
+          if (apiRequestPath(url) === "/api/session/venues") {
+            return discovery();
+          }
           if (apiRequestPath(url).startsWith("/api/dashboard/progress")) {
-            progressSignal = init?.signal ?? null;
             return new Promise<Response>((resolve) => {
-              window.setTimeout(
-                () =>
-                  resolve({
-                    ok: true,
-                    status: 200,
-                    json: () => new Promise<never>(() => undefined)
-                  } as Response),
-                3000
-              );
+              window.setTimeout(() => resolve(new Response(new ReadableStream())), 3000);
             });
           }
           if (apiRequestPath(url).startsWith("/api/dashboard?")) {
@@ -971,7 +1183,7 @@ describe("DashboardShell", () => {
         target: { value: "demo@example.com" }
       });
       fireEvent.change(screen.getByLabelText(/password/i), { target: { value: "secret" } });
-      fireEvent.click(screen.getByRole("button", { name: /sign in & load venue/i }));
+      fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
       await act(async () => {
         await Promise.resolve();
         await Promise.resolve();
@@ -990,12 +1202,13 @@ describe("DashboardShell", () => {
         await vi.advanceTimersByTimeAsync(4000);
       });
 
-      expect(progressSignal).not.toBeNull();
-      expect(progressSignal?.aborted).toBe(true);
       const progressCalls = fetchMock.mock.calls.filter(([input]) =>
         apiRequestPath(input).startsWith("/api/dashboard/progress")
       );
       expect(progressCalls).toHaveLength(1);
+      const progressSignal = progressCalls[0][1]?.signal ?? null;
+      expect(progressSignal).not.toBeNull();
+      expect(progressSignal?.aborted).toBe(true);
     } finally {
       vi.useRealTimers();
     }
@@ -1011,6 +1224,9 @@ describe("DashboardShell", () => {
 
       if (apiRequestPath(url) === "/api/session/login") {
         return createResponse(dashboardFixture.viewer);
+      }
+      if (apiRequestPath(url) === "/api/session/venues") {
+        return discovery();
       }
 
       if (apiRequestPath(url).startsWith("/api/dashboard/progress")) {
@@ -1029,7 +1245,7 @@ describe("DashboardShell", () => {
     render(createElement(DashboardShell));
 
     const user = userEvent.setup();
-    await signInAndLoad(user);
+    await signIn(user);
 
     expect(
       await screen.findByText(/the dashboard connection was interrupted before data could be loaded/i)
@@ -1039,21 +1255,24 @@ describe("DashboardShell", () => {
 
   it("offers recent valid venue IDs as soft dropdown suggestions", async () => {
     restoreViewer();
+    window.localStorage.setItem("arr-sac-dashboard.recent-venues:~Other1", JSON.stringify(["Other/2026/Conference"]));
+    window.localStorage.setItem("arr-sac-dashboard.recent-venues", JSON.stringify(["Shared/2026/Conference"]));
     window.localStorage.setItem(
-      "arr-sac-dashboard.recent-venues",
+      historyKey,
       JSON.stringify(["aclweb.org/ACL/2026/Conference", "aclweb.org/ACL/ARR/2026/March"])
     );
-    vi.stubGlobal("fetch", createFetchMock());
+    vi.stubGlobal("fetch", createFetchMock(discovery([])));
 
     render(createElement(DashboardShell));
     const user = userEvent.setup();
 
-    const input = await openAccountMenu(user);
+    const input = await openManualVenue(user);
     expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
     await user.click(input);
     await user.clear(input);
 
     expect(await screen.findByRole("listbox")).toBeInTheDocument();
+    expect(screen.getAllByRole("option")).toHaveLength(2);
     expect(screen.getByRole("option", { name: "aclweb.org/ACL/2026/Conference" })).toBeInTheDocument();
     expect(screen.getByRole("option", { name: "aclweb.org/ACL/ARR/2026/March" })).toBeInTheDocument();
   });
@@ -1061,14 +1280,14 @@ describe("DashboardShell", () => {
   it("filters recent venues using the current venue draft", async () => {
     restoreViewer();
     window.localStorage.setItem(
-      "arr-sac-dashboard.recent-venues",
+      historyKey,
       JSON.stringify(["aclweb.org/ACL/2026/Conference", "aclweb.org/ACL/ARR/2026/March"])
     );
-    vi.stubGlobal("fetch", createFetchMock());
+    vi.stubGlobal("fetch", createFetchMock(discovery([])));
 
     render(createElement(DashboardShell));
     const user = userEvent.setup();
-    const input = await openAccountMenu(user);
+    const input = await openManualVenue(user);
 
     await user.click(input);
     await user.clear(input);
@@ -1083,20 +1302,20 @@ describe("DashboardShell", () => {
   it("selects recent venues from the keyboard without moving focus out of the input", async () => {
     restoreViewer();
     window.localStorage.setItem(
-      "arr-sac-dashboard.recent-venues",
+      historyKey,
       JSON.stringify(["aclweb.org/ACL/2026/Conference", "aclweb.org/ACL/ARR/2026/March"])
     );
-    vi.stubGlobal("fetch", createFetchMock());
+    vi.stubGlobal("fetch", createFetchMock(discovery([])));
 
     render(createElement(DashboardShell));
     const user = userEvent.setup();
-    const input = await openAccountMenu(user);
+    const input = await openManualVenue(user);
 
     await user.click(input);
     await user.clear(input);
     await user.keyboard("{ArrowDown}");
 
-    expect(input).toHaveAttribute("aria-activedescendant", "account-recent-venue-ids-option-0");
+    expect(input).toHaveAttribute("aria-activedescendant", "chooser-recent-venue-ids-option-0");
     expect(input).toHaveFocus();
     expect(
       screen.getAllByRole("option").filter((option) => option.getAttribute("aria-selected") === "true")
@@ -1111,31 +1330,34 @@ describe("DashboardShell", () => {
 
   it("keeps the current stage while a different venue is only a draft", async () => {
     restoreViewer();
-    vi.stubGlobal("fetch", createFetchMock());
-
-    render(createElement(DashboardShell));
-
+    vi.stubGlobal("fetch", createFetchMock(discovery([acl]), createResponse(commitmentDashboardFixture)));
+    render(<DashboardShell />);
     const user = userEvent.setup();
-    const input = await openAccountMenu(user);
-    await user.clear(input);
-    await user.type(input, "aclweb.org/ACL/ARR/2026/March");
+    await screen.findByRole("tab", { name: "Recommendation" });
 
-    expect(screen.getByText("Commitment Stage")).toBeInTheDocument();
+    await openAccountMenu(user);
+    const input = await openManualVenue(user);
+    expect(input).toHaveValue(acl.venueId);
+    await user.clear(input);
+    await user.type(input, march.venueId);
+
+    expect(screen.getByRole("banner")).toHaveTextContent("Commitment Stage");
     expect(screen.queryByText("ARR Stage")).not.toBeInTheDocument();
   });
 
   it("keeps loaded data while a venue draft remains unapplied", async () => {
     vi.stubGlobal(
       "fetch",
-      createFetchMock(createResponse(dashboardFixture.viewer), createResponse(dashboardFixture))
+      createFetchMock(createResponse(dashboardFixture.viewer), discovery(), createResponse(dashboardFixture))
     );
     render(createElement(DashboardShell));
     const user = userEvent.setup();
 
-    await signInAndLoad(user);
+    await signIn(user);
     expect(await screen.findByRole("button", { name: "42" })).toBeInTheDocument();
 
-    const input = await openAccountMenu(user);
+    await openAccountMenu(user);
+    const input = await openManualVenue(user);
     await user.type(input, "-different");
 
     expect(screen.getByRole("button", { name: "42" })).toBeInTheDocument();
@@ -1146,7 +1368,8 @@ describe("DashboardShell", () => {
     expect(screen.queryByLabelText("Venue ID")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Test SAC" })).toHaveFocus();
 
-    const reopenedInput = await openAccountMenu(user);
+    await openAccountMenu(user);
+    const reopenedInput = await openManualVenue(user);
     expect(reopenedInput).toHaveValue("aclweb.org/ACL/ARR/2026/March-different");
   });
 
@@ -1155,6 +1378,7 @@ describe("DashboardShell", () => {
       "fetch",
       createFetchMock(
         createResponse(dashboardFixture.viewer),
+        discovery(),
         createResponse(dashboardFixture),
         createResponse({ detail: "Unknown venue." }, false, 404)
       )
@@ -1162,24 +1386,25 @@ describe("DashboardShell", () => {
     render(createElement(DashboardShell));
     const user = userEvent.setup();
 
-    await signInAndLoad(user);
+    await signIn(user);
     expect(await screen.findByRole("button", { name: "42" })).toBeInTheDocument();
 
-    const input = await openAccountMenu(user);
+    await openAccountMenu(user);
+    const input = await openManualVenue(user);
     await user.clear(input);
-    await user.type(input, "aclweb.org/ACL/2026/Conference");
-    await user.click(screen.getByRole("button", { name: /load \/ refresh/i }));
+    await user.type(input, acl.venueId);
+    await user.click(screen.getByRole("button", { name: "Load venue" }));
 
     await waitFor(() => {
       expect(screen.queryByRole("button", { name: "42" })).not.toBeInTheDocument();
     });
     expect(screen.queryByRole("tab", { name: "Papers" })).not.toBeInTheDocument();
-    expect(screen.getByText("Commitment Stage")).toBeInTheDocument();
-    expect(await screen.findAllByText("Unknown venue.")).not.toHaveLength(0);
-    expect(screen.getByRole("region", { name: "Reopen your workspace" })).toBeInTheDocument();
-    expect(window.sessionStorage.getItem("arr-sac-dashboard.venue")).toBe(
-      "aclweb.org/ACL/2026/Conference"
-    );
+    const chooser = await screen.findByRole("region", { name: "Choose a venue" });
+    expect(within(chooser).getByRole("alert")).toHaveTextContent("Unknown venue.");
+    expect(screen.getAllByText("Unknown venue.")).toHaveLength(1);
+    expect(await openManualVenue(user)).toHaveValue(acl.venueId);
+    expect(window.sessionStorage.getItem("arr-sac-dashboard.venue")).toBe(march.venueId);
+    expect(JSON.parse(window.localStorage.getItem(historyKey) ?? "[]")).toEqual([march.venueId]);
   });
 
   it("surfaces an OpenReview rate limit immediately without starting recovery polling", async () => {
@@ -1187,13 +1412,14 @@ describe("DashboardShell", () => {
       "OpenReview rate limit reached. Try Load / Refresh again after 2026-08-04 08:13:48 UTC.";
     const fetchMock = createFetchMock(
       createResponse(dashboardFixture.viewer),
+      discovery([acl]),
       createResponse({ detail: rateLimitMessage }, false, 429)
     );
     vi.stubGlobal("fetch", fetchMock);
     render(createElement(DashboardShell));
     const user = userEvent.setup();
 
-    await signInAndLoad(user, "EMNLP/2026/Conference");
+    await signIn(user);
 
     expect(await screen.findAllByText(rateLimitMessage)).not.toHaveLength(0);
     const requestPaths = appFetchCalls(fetchMock).map(([input]) => apiRequestPath(input));
@@ -1204,6 +1430,7 @@ describe("DashboardShell", () => {
   it("restores the selected venue context when retrying a retained dashboard after a failed switch", async () => {
     const fetchMock = createFetchMock(
       createResponse(dashboardFixture.viewer),
+      discovery(),
       createResponse(dashboardFixture),
       createResponse({ detail: "Unknown venue." }, false, 404),
       createResponse({ detail: "Refresh failed." }, false, 404)
@@ -1212,25 +1439,21 @@ describe("DashboardShell", () => {
     render(createElement(DashboardShell));
     const user = userEvent.setup();
 
-    await signInAndLoad(user);
+    await signIn(user);
     expect(await screen.findByRole("button", { name: "42" })).toBeInTheDocument();
 
-    const differentVenueInput = await openAccountMenu(user);
+    await openAccountMenu(user);
+    const differentVenueInput = await openManualVenue(user);
     await user.clear(differentVenueInput);
-    await user.type(differentVenueInput, "aclweb.org/ACL/2026/Conference");
-    await user.click(screen.getByRole("button", { name: /load \/ refresh/i }));
+    await user.type(differentVenueInput, acl.venueId);
+    await user.click(screen.getByRole("button", { name: "Load venue" }));
 
     expect(await screen.findAllByText("Unknown venue.")).not.toHaveLength(0);
     expect(screen.queryByRole("button", { name: "42" })).not.toBeInTheDocument();
-    expect(window.sessionStorage.getItem("arr-sac-dashboard.venue")).toBe(
-      "aclweb.org/ACL/2026/Conference"
-    );
+    expect(window.sessionStorage.getItem("arr-sac-dashboard.venue")).toBe(march.venueId);
 
-    const retainedVenueInput = await openAccountMenu(user);
-    await user.clear(retainedVenueInput);
-    await user.type(retainedVenueInput, dashboardFixture.venue.venueId);
-    const accountDialog = screen.getByRole("dialog", { name: /account and venue settings/i });
-    await user.click(within(accountDialog).getByRole("button", { name: /load \/ refresh/i }));
+    const picker = screen.getByRole("region", { name: "Choose a venue" });
+    await user.click(within(picker).getByRole("button", { name: /ARR 2026 March/i }));
 
     expect(await screen.findAllByText("Refresh failed.")).not.toHaveLength(0);
     expect(screen.getByText("ARR Stage")).toBeInTheDocument();
@@ -1238,7 +1461,7 @@ describe("DashboardShell", () => {
     expect(window.sessionStorage.getItem("arr-sac-dashboard.venue")).toBe(
       dashboardFixture.venue.venueId
     );
-    expect(apiRequestPath(appFetchCalls(fetchMock)[3][0])).toContain("refresh=1");
+    expect(apiRequestPath(appFetchCalls(fetchMock)[4][0])).toContain("refresh=1");
   });
 
   it("keeps the client session when logout fails", async () => {
@@ -1246,6 +1469,7 @@ describe("DashboardShell", () => {
       "fetch",
       createFetchMock(
         createResponse(dashboardFixture.viewer),
+        discovery(),
         createResponse(dashboardFixture),
         createResponse({}, false, 503)
       )
@@ -1253,7 +1477,7 @@ describe("DashboardShell", () => {
     render(createElement(DashboardShell));
     const user = userEvent.setup();
 
-    await signInAndLoad(user);
+    await signIn(user);
     await openAccountMenu(user);
     await user.click(await screen.findByRole("button", { name: /^logout$/i }));
 
@@ -1265,6 +1489,7 @@ describe("DashboardShell", () => {
   it("logs out successfully even when recent venue suggestions are open", async () => {
     const fetchMock = createFetchMock(
       createResponse(dashboardFixture.viewer),
+      discovery(),
       createResponse(dashboardFixture),
       createResponse({ status: "ok" })
     );
@@ -1272,10 +1497,11 @@ describe("DashboardShell", () => {
     render(createElement(DashboardShell));
     const user = userEvent.setup();
 
-    await signInAndLoad(user);
+    await signIn(user);
     expect(await screen.findByRole("button", { name: "42" })).toBeInTheDocument();
 
-    const input = await openAccountMenu(user);
+    await openAccountMenu(user);
+    const input = await openManualVenue(user);
     await user.click(input);
     expect(screen.getByRole("listbox")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: /^logout$/i }));
@@ -1284,13 +1510,15 @@ describe("DashboardShell", () => {
     expect(screen.queryByRole("button", { name: "Test SAC" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "42" })).not.toBeInTheDocument();
     expect(window.sessionStorage.getItem("arr-sac-dashboard.viewer")).toBeNull();
-    expect(appFetchCalls(fetchMock)).toHaveLength(3);
-    expect(apiRequestPath(appFetchCalls(fetchMock)[2][0])).toBe("/api/session/logout");
+    expect(window.sessionStorage.getItem("arr-sac-dashboard.venue")).toBeNull();
+    expect(appFetchCalls(fetchMock)).toHaveLength(4);
+    expect(apiRequestPath(appFetchCalls(fetchMock)[3][0])).toBe("/api/session/logout");
   });
 
   it("adds Recommendation after Papers and omits ARR-only tabs for commitment dashboards", async () => {
     const fetchMock = createFetchMock(
       createResponse(commitmentDashboardFixture.viewer),
+      discovery([acl]),
       createResponse(commitmentDashboardFixture)
     );
 
@@ -1299,7 +1527,7 @@ describe("DashboardShell", () => {
     render(createElement(DashboardShell));
 
     const user = userEvent.setup();
-    await signInAndLoad(user, "aclweb.org/ACL/2026/Conference");
+    await signIn(user);
 
     expect(await screen.findByRole("tab", { name: "Papers" })).toBeInTheDocument();
     expect(
@@ -1312,7 +1540,11 @@ describe("DashboardShell", () => {
 
     const warning = screen.getByRole("alert");
     expect(within(warning).getByRole("heading", { name: "1 assigned paper could not be loaded" })).toBeInTheDocument();
-    expect(within(warning).getByText("Paper 2922")).toBeInTheDocument();
+    const details = within(warning).getByRole("button", { name: "Details", expanded: false });
+    expect(within(warning).queryByRole("link")).not.toBeInTheDocument();
+    await user.click(details);
+    expect(details).toHaveAttribute("aria-expanded", "true");
+    expect(within(warning).getByText("Paper 2922")).toBeVisible();
     expect(within(warning).getByRole("link", { name: "Open commitment" })).toHaveAttribute(
       "href",
       "https://openreview.net/forum?id=commitment-2922"
@@ -1327,6 +1559,95 @@ describe("DashboardShell", () => {
     expect(screen.getByRole("table", { name: "SAC recommendations" })).toBeInTheDocument();
     expect(screen.getByText("Possible Findings")).toBeInTheDocument();
     expect(screen.getByRole("alert")).toBe(warning);
+    await user.click(within(warning).getByRole("button", { name: "Hide details" }));
+    expect(within(warning).getByText("Paper 2922")).not.toBeVisible();
+    await user.click(within(warning).getByRole("button", { name: "Dismiss access warning" }));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    const reopen = screen.getByRole("button", { name: "Reopen access warning for 1 paper" });
+    expect(reopen).toHaveFocus();
+    await user.click(screen.getByRole("tab", { name: "Papers" }));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    await user.click(reopen);
+    expect(screen.getByRole("button", { name: "Hide details" })).toHaveFocus();
+    expect(screen.getByText("Paper 2922")).toBeVisible();
+  });
+
+  it("clears an export error after successfully refreshing the same venue", async () => {
+    const batch = commitmentDashboardFixture;
+    const detail = "Load the selected venue before exporting.";
+    const venue = { ...batch.venue, lastSyncedAt: "2026-04-23T12:05:00.000Z" };
+    const fetchMock = createFetchMock(
+      createResponse(batch.viewer),
+      discovery([acl]),
+      createResponse(batch),
+      createResponse({ detail }, false, 404),
+      createResponse({ ...batch, venue })
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    render(<DashboardShell />);
+    const user = userEvent.setup();
+
+    await signIn(user);
+    await user.click(await screen.findByRole("button", { name: "Export XLSX" }));
+    expect(await screen.findByText(detail)).toBeVisible();
+    const previousSync = screen.getByText(/^Last sync:/i).textContent;
+
+    await openAccountMenu(user);
+    await user.click(screen.getByRole("button", { name: "Load / Refresh" }));
+    expect(screen.getByText(/^Last sync:/i).textContent).not.toBe(previousSync);
+    expect(screen.queryByText(detail)).not.toBeInTheDocument();
+  });
+
+  it("keeps identical access warnings dismissed on refresh and flags changed issues at the same count", async () => {
+    const invalidLink = {
+      paperNumber: 103,
+      reason: "invalid_paper_link",
+      commitmentUrl: "https://openreview.net/forum?id=commitment-103",
+      forumUrl: ""
+    };
+    const [linkedPaper] = commitmentDashboardFixture.paperAccessIssues;
+    const batch = {
+      ...commitmentDashboardFixture,
+      paperAccessIssues: [invalidLink, linkedPaper]
+    };
+    const newForumUrl = "https://openreview.net/forum?id=changed";
+    const fetchMock = createFetchMock(
+      createResponse(batch.viewer),
+      discovery([acl]),
+      createResponse(batch),
+      createResponse(structuredClone(batch)),
+      createResponse({
+        ...batch,
+        paperAccessIssues: [invalidLink, { ...linkedPaper, forumUrl: newForumUrl }]
+      }),
+      createResponse({ ...batch, paperAccessIssues: [] })
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    render(<DashboardShell />);
+    const user = userEvent.setup();
+
+    async function refresh() {
+      await openAccountMenu(user);
+      await user.click(screen.getByRole("button", { name: "Load / Refresh" }));
+    }
+
+    await signIn(user);
+    expect(await screen.findByRole("alert", { name: "2 assigned papers could not be loaded" })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Dismiss access warning" }));
+    await refresh();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Reopen access warning for 2 papers" })).toBeVisible();
+
+    await refresh();
+    const warning = await screen.findByRole("alert");
+    await user.click(within(warning).getByRole("button", { name: "Details", expanded: false }));
+    expect(within(warning).getByText("Missing or invalid Paper Link")).toBeVisible();
+    expect(within(warning).getAllByRole("link", { name: "Open commitment" })).toHaveLength(2);
+    expect(within(warning).getByRole("link", { name: "Check linked paper" })).toHaveAttribute("href", newForumUrl);
+    await user.click(within(warning).getByRole("button", { name: "Dismiss access warning" }));
+    await refresh();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /reopen access warning/i })).not.toBeInTheDocument();
   });
 
   it("shows an update notice when GitHub has a newer version", async () => {

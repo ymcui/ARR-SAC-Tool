@@ -12,12 +12,22 @@ import requests
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
-from app.schemas import ViewerInfo
+from app.schemas import VenueOption, ViewerInfo
 from app.session_store import DEFAULT_SESSION_TTL_SECONDS
 
 OPENREVIEW_BASE_URL = "https://api2.openreview.net"
 OPENREVIEW_FORUM_URL = "https://openreview.net/forum?id={paper_id}"
 ARR_STAGE_PREFIX = "aclweb.org/ACL/ARR"
+ARR_MONTHS = "January February March April May June July August September October November December".split()
+ARR_GROUP = re.compile(
+    rf"(?P<venue>{re.escape(ARR_STAGE_PREFIX)}/(?P<year>20\d{{2}})/(?P<month>[A-Za-z]+))"
+    r"(?:/Submission\d+)?/Senior_Area_Chairs"
+)
+COMMITMENT_GROUP = re.compile(
+    r"(?P<venue>(?:aclweb\.org/)?(?P<conference>ACL|EMNLP|NAACL|EACL|AACL)/(?P<year>20\d{2})/Conference)"
+    r"(?:/(?P<paper>(?:Submission|Commitment)\d+))?"
+    r"/(?P<senior>Senior_)?Area_Chair(?:s|_(?P<alias>[A-Za-z0-9]+))"
+)
 OPENREVIEW_NOTE_BATCH_SIZE = 50
 OPENREVIEW_CONNECT_TIMEOUT_SECONDS = 10
 OPENREVIEW_READ_TIMEOUT_SECONDS = 180
@@ -534,23 +544,16 @@ def _resolve_bulk_group_members(group: Any, groups_by_id: Dict[str, Any]) -> tup
         return members, True
 
     anon_prefix = _anon_group_prefix(str(group.id))
-    members_by_anonid = {
-        group_id: group_members[0]
-        for group_id, candidate_group in groups_by_id.items()
-        if group_id.startswith(anon_prefix)
-        for group_members in [_group_members(candidate_group)]
-        if group_members
-    }
-
     resolved_members: List[str] = []
     missing_anon_member = False
     for member in members:
-        resolved_member = members_by_anonid.get(member)
-        if resolved_member is None:
-            missing_anon_member = missing_anon_member or member.startswith(anon_prefix)
-            resolved_members.append(member)
-        else:
-            resolved_members.append(resolved_member)
+        if member.startswith(anon_prefix):
+            mapped_members = _group_members(groups_by_id.get(member))
+            if mapped_members and mapped_members[0] is not None:
+                resolved_members.append(mapped_members[0])
+                continue
+            missing_anon_member = True
+        resolved_members.append(member)
 
     return resolved_members, not missing_anon_member
 
@@ -841,6 +844,40 @@ def _has_venue_level_assignment(groups: set[str], venue_id: str) -> bool:
     return bool(groups & {f"{venue_id}/Area_Chairs", f"{venue_id}/Senior_Area_Chairs"})
 
 
+def _venue_options(groups: Iterable[Any]) -> List[VenueOption]:
+    # Membership suggests a venue. Only loading its dashboard resolves actual paper assignments.
+    options: Dict[str, VenueOption] = {}
+    order: Dict[str, tuple[int, int, str]] = {}
+    for group in groups:
+        group_id = getattr(group, "id", "") or ""
+        arr = ARR_GROUP.fullmatch(group_id)
+        if arr and arr["month"] in ARR_MONTHS:
+            venue_id = arr["venue"]
+            year = int(arr["year"])
+            month = ARR_MONTHS.index(arr["month"]) + 1
+            option = VenueOption(
+                venueId=venue_id, name=f"ARR {year} {arr['month']}", stage="ARR Stage", role="SAC"
+            )
+        else:
+            conference = COMMITMENT_GROUP.fullmatch(group_id)
+            if not conference or (conference["alias"] and not conference["paper"]):
+                continue
+            venue_id = conference["venue"]
+            year = int(conference["year"])
+            # Conference IDs specify a year only. Show them before the cycles of that year.
+            month = 13
+            option = VenueOption(
+                venueId=venue_id,
+                name=f"{conference['conference']} {year}",
+                stage="Commitment Stage",
+                role="SAC" if conference["senior"] else "AC",
+            )
+        if venue_id not in options or option.role == "SAC":
+            options[venue_id] = option
+            order[venue_id] = (-year, -month, venue_id)
+    return [options[key] for key in sorted(options, key=order.__getitem__)]
+
+
 class OpenReviewGateway:
     def authenticate(self, username: str, password: str) -> tuple[Any, ViewerInfo]:
         normalized_username = username.strip()
@@ -907,6 +944,14 @@ class OpenReviewGateway:
             raise AuthenticationServiceError("OpenReview returned an invalid viewer profile.") from exc
 
         return client, viewer
+
+    def discover_venues(self, client: Any, viewer_id: str) -> List[VenueOption]:
+        _configure_client_timeouts(client)
+        try:
+            return _venue_options(client.get_all_groups(members=viewer_id))
+        except Exception as exc:
+            _raise_if_authentication_error(exc)
+            raise DashboardFetchError("Could not load venue memberships from OpenReview.") from exc
 
     def fetch_dashboard_snapshot(
         self,
@@ -1497,6 +1542,12 @@ class OpenReviewGateway:
                 skipped_out_of_scope_before_forum_load += 1
                 continue
 
+            # The commitment and its linked ARR paper have independent venue statuses.
+            batch_content = getattr(batch_note, "content", {}) or {}
+            if _is_withdrawn(batch_content) or _is_desk_rejected(batch_content):
+                skipped_ineligible += 1
+                continue
+
             commitment_url = OPENREVIEW_FORUM_URL.format(
                 paper_id=getattr(batch_note, "id", "")
             )
@@ -1673,10 +1724,10 @@ class OpenReviewGateway:
                 }
 
             forum_content = dict(getattr(forum_note, "content", {}) or {})
-            for key, value in (getattr(batch_note, "content", {}) or {}).items():
-                forum_content.setdefault(key, value)
             if _is_withdrawn(forum_content) or _is_desk_rejected(forum_content):
                 return {"status": "ineligible"}
+            for key, value in (getattr(batch_note, "content", {}) or {}).items():
+                forum_content.setdefault(key, value)
 
             readers = batch_readers or list(getattr(forum_note, "readers", None) or [])
             reader_set = set(readers)
