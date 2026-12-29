@@ -1649,6 +1649,8 @@ def test_gateway_skips_out_of_scope_commitment_entries_before_loading_forum() ->
         (["Senior_Area_Chairs", "Commitment7/Senior_Area_Chairs"], [7]),
         (["Area_Chairs", "Submission7/Area_Chair_ABC"], [7]),
         (["Area_Chairs", "Authors", "Commitment7/Area_Chair_ABC"], [7]),
+        (["Authors", "Commitment7/Area_Chair_ABC"], [7]),
+        (["Authors", "Senior_Area_Chairs"], []),
         (["Area_Chairs", "Commitment8/Authors"], [7]),
         (["Commitment42/Area_Chairs"], []),
         (["Commitment7/Authors", "Commitment8/Reviewers"], []),
@@ -1710,6 +1712,8 @@ def test_commitment_dashboard_and_export_respect_assignment_numbers_for_public_n
     [
         (["Area_Chairs"], True, [7], "~Test_SAC1"),
         (["Area_Chairs"], False, [], "~Test_SAC1"),
+        (["Area_Chairs", "Authors"], True, [7], "~Test_SAC1"),
+        (["Authors", "Commitment7/Area_Chair_ABC"], False, [7], None),
         (["Area_Chairs", "Commitment7/Area_Chair_ABC"], False, [7], None),
         (["Senior_Area_Chairs"], False, [7, 8], None),
         (["Area_Chairs", "Senior_Area_Chairs"], False, [7, 8], None),
@@ -1721,6 +1725,9 @@ def test_commitment_venue_ac_uses_deployed_assignments_without_restricting_sacs_
     venue = "aclweb.org/ACL/2026/Conference"
     invitation = f"{venue}/Area_Chairs/-/Assignment"
     viewer = "~Test_SAC1"
+    # When the entry lacks readers, the gateway checks the linked forum.
+    entry_readers = [] if "Authors" in roles else [f"{venue}/Area_Chairs"]
+    forum_readers = [f"{venue}/Authors"] if "Authors" in roles else ["everyone"]
 
     class VenueChair(CommitmentBatchClient):
         user = {"profile": {"id": viewer, "fullname": "Test SAC"}}
@@ -1740,7 +1747,7 @@ def test_commitment_venue_ac_uses_deployed_assignments_without_restricting_sacs_
         def get_all_notes(self, invitation):
             return [
                 SimpleNamespace(
-                    id=f"commitment-{number}", number=number, readers=[f"{venue}/Area_Chairs"],
+                    id=f"commitment-{number}", number=number, readers=entry_readers,
                     content={"paper_link": {"value": f"https://openreview.net/forum?id=arr-{number}"}},
                 )
                 for number in (7, 8)
@@ -1755,7 +1762,7 @@ def test_commitment_venue_ac_uses_deployed_assignments_without_restricting_sacs_
             ]
 
         def _note_for_batch(self, note_id):
-            return SimpleNamespace(id=note_id, number=42, readers=["everyone"], content={}, details={})
+            return SimpleNamespace(id=note_id, number=42, readers=forum_readers, content={}, details={})
 
     edge_requests = []
     client = VenueChair()

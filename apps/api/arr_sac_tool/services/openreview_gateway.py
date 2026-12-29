@@ -1598,6 +1598,13 @@ class OpenReviewGateway:
                 _raise_if_authentication_error(exc)
                 raise DashboardFetchError(f"Could not load commitment assignments for venue '{venue_id}'.") from exc
 
+        def has_author_only_access(readers: List[str]) -> bool:
+            # Readers only help infer scope for a venue-wide role. A paper group
+            # or a deployed assignment already identifies the viewer's papers.
+            if paper_groups or uses_direct_assignment_edges or direct_area_chairs_by_note_id is not None:
+                return False
+            return not my_author_groups.isdisjoint(readers) and my_assignment_groups.isdisjoint(readers)
+
         collected_submissions: List[Dict[str, Any]] = []
         total_entries = len(commitment_notes)
         skipped_missing_link = 0
@@ -1631,12 +1638,7 @@ class OpenReviewGateway:
                 continue
 
             batch_readers = list(getattr(batch_note, "readers", None) or [])
-            batch_reader_set = set(batch_readers)
-            batch_assignment_match = bool(batch_reader_set & my_assignment_groups)
-            batch_author_match = bool(my_author_groups and (batch_reader_set & my_author_groups))
-            if (not paper_groups and entry_number in authored_numbers) or (
-                batch_author_match and not batch_assignment_match
-            ):
+            if (not paper_groups and entry_number in authored_numbers) or has_author_only_access(batch_readers):
                 skipped_author_entries += 1
                 skipped_out_of_scope += 1
                 skipped_out_of_scope_before_forum_load += 1
@@ -1817,10 +1819,7 @@ class OpenReviewGateway:
                 forum_content.setdefault(key, value)
 
             readers = batch_readers or list(getattr(forum_note, "readers", None) or [])
-            reader_set = set(readers)
-            reader_assignment_match = bool(reader_set & my_assignment_groups)
-            reader_author_match = bool(my_author_groups and (reader_set & my_author_groups))
-            if not uses_direct_assignment_edges and reader_author_match and not reader_assignment_match:
+            if not batch_readers and has_author_only_access(readers):
                 return {"status": "author"}
 
             effective_readers = set(readers)
