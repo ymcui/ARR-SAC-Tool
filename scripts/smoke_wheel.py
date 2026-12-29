@@ -58,6 +58,19 @@ def check_dashboard(port):
     get(port, "/api/missing", 404)
 
 
+def wait_for_listener_shutdown(port, timeout=5):
+    # On Windows the venv launcher can exit before its child releases the port.
+    deadline = time.monotonic() + timeout
+    while (remaining := deadline - time.monotonic()) > 0:
+        try:
+            with socket.create_connection((HOST, port), timeout=remaining):
+                pass
+        except ConnectionRefusedError:
+            return
+        time.sleep(0.1)
+    raise AssertionError(f"Dashboard listener survived shutdown on {HOST}:{port} for {timeout}s")
+
+
 def main():
     installed = version("arr-sac-tool")
     manifest = Path(__file__).resolve().parents[1] / "package.json"
@@ -74,7 +87,7 @@ def main():
             reservation.bind((HOST, 0))
             port = reservation.getsockname()[1]
         args = ["--no-browser", "--port", str(port)]
-        # Own the Python process directly, including on Windows where the CLI is a launcher.
+        # Avoid the extra console-script wrapper when managing the server.
         with subprocess.Popen([sys.executable, "-I", "-m", "arr_sac_tool", *args], **run) as server:
             try:
                 deadline = time.monotonic() + 20
@@ -102,9 +115,7 @@ def main():
                         raise
         if os.name != "nt":
             assert server.returncode == 0, server.returncode
-        with socket.socket() as probe:
-            probe.settimeout(2)
-            assert probe.connect_ex((HOST, port)) != 0, "Dashboard listener survived shutdown"
+        wait_for_listener_shutdown(port)
     print(f"Installed arr-sac-tool {installed} passed the wheel smoke test.")
 
 

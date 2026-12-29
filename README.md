@@ -63,7 +63,7 @@ To stop the dashboard, press `Ctrl+C` in the terminal.
 
 ## Update the Dashboard
 
-**Update available** links to the latest GitHub release. See [CHANGELOG.md](./CHANGELOG.md) for details.
+When a new version is released, you’ll see an **Update available** notice at the top of the dashboard. Click it to open the GitHub release page, then download and [install the new `.whl` file](#install-or-upgrade).
 
 ## Latest Supported Venues
 
