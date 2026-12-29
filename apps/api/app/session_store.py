@@ -29,6 +29,7 @@ class CachedDashboard:
     payload: DashboardResponse
     stored_at: float
     schema_version: int = DASHBOARD_CACHE_VERSION
+    export_only: bool = False
 
 
 @dataclass
@@ -145,6 +146,10 @@ class SessionStore:
             if existing is not None and not existing.event.is_set():
                 return False, existing
 
+            # A refresh supersedes the previous snapshot even if the new load fails.
+            cached = session.cache.get(venue_id)
+            if cached is not None:
+                cached.export_only = True
             load = InflightDashboardLoad()
             session.inflight_dashboard_loads[venue_id] = load
             return True, load
@@ -162,6 +167,9 @@ class SessionStore:
             session = self._sessions.get(session_id)
             if session is not None and session.inflight_dashboard_loads.get(venue_id) is load:
                 session.inflight_dashboard_loads.pop(venue_id, None)
+                if error is not None and status_code == 400:
+                    # A rejected venue must not remain available for export either.
+                    session.cache.pop(venue_id, None)
 
             load.error = error
             load.status_code = status_code
@@ -235,8 +243,7 @@ class SessionStore:
                 session.cache.pop(venue_id, None)
                 return None
 
-            # Exports use the last successful snapshot for this venue until the session ends.
-            if not for_export and now - cached.stored_at > self.cache_ttl_seconds:
+            if not for_export and (cached.export_only or now - cached.stored_at > self.cache_ttl_seconds):
                 return None
 
             return _model_validate(DashboardResponse, _model_dump(cached.payload))

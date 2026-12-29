@@ -2,6 +2,26 @@
 
 All notable user-facing changes are documented here.
 
+## [3.0.0] - 2026-12-29
+
+### Changed
+
+- Introduced the new ARR SAC Tool logo and a redesigned desktop interface with system fonts, illustrated sign-in and venue selection, and consistent loading and empty states.
+- Grouped venues into stacked ARR and Commitment panels. The account menu now lists one venue per row and shows the last sync time below **Load / Refresh**.
+- Made paper titles easier to scan with single-line rows, aligned scores, and compact status indicators. Alerts now highlight only nonzero counts.
+- Moved OpenReview links into thread headers, tightened discussion spacing, and added visual feedback when copying area chair emails.
+- Named commitment-stage Excel exports using the displayed venue name and local export date.
+
+### Added
+
+- Added summary cards above Papers, Area Chairs, Alerts, Comments, and Recommendation, with explanations of how key metrics are counted.
+- Restored the last venue and active tab when you reload the same browser tab, after checking your OpenReview session. Signing out now requires confirmation.
+
+### Fixed
+
+- Kept the logout controls visible when the header wraps and the venue list needs to scroll.
+- Preserved the saved workspace through temporary network failures and rate limits. Retrying an unlisted venue checks assignments again, and a failed refresh no longer returns old data as a successful load.
+
 ## [2.13.0] - 2026-12-28
 
 ### Added

@@ -1,8 +1,11 @@
 "use client";
 
-import { FocusEvent, useEffect, useRef, useState } from "react";
+import { CheckCircleIcon, ChevronDownIcon } from "@heroicons/react/20/solid";
+import { ArrowPathIcon, ArrowRightStartOnRectangleIcon, ClockIcon, XMarkIcon } from "@heroicons/react/24/outline";
+import { FocusEvent, useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { VenuePicker } from "@/components/venue-picker";
+import { formatLastSync } from "@/lib/format";
 import type { VenueOption, ViewerInfo } from "@/lib/types";
 
 type AccountMenuProps = {
@@ -10,6 +13,7 @@ type AccountMenuProps = {
   venueId: string;
   venues: VenueOption[];
   recentVenueIds: string[];
+  lastSyncedAt?: string;
   isBusy: boolean;
   isLoadingDashboard: boolean;
   isLoggingOut: boolean;
@@ -24,13 +28,16 @@ export function AccountMenu({
   venueId,
   venues,
   recentVenueIds,
+  lastSyncedAt,
   isBusy,
   isLoadingDashboard,
   isLoggingOut,
   onLoadOrRefresh,
   onLogout
 }: AccountMenuProps) {
-  const [isOpen, setIsOpen] = useState(false);
+  const [menuState, setMenuState] = useState<"closed" | "open" | "confirm-logout">("closed");
+  const isOpen = menuState !== "closed";
+  const confirmingLogout = menuState === "confirm-logout";
   const [venueDraft, setVenueDraft] = useState(venueId);
   const containerRef = useRef<HTMLDivElement>(null);
   const popoverRef = useRef<HTMLElement>(null);
@@ -43,6 +50,29 @@ export function AccountMenu({
   useEffect(() => {
     setVenueDraft(venueId);
   }, [venueId]);
+
+  function cancelLogout() {
+    setMenuState("open");
+    logoutRef.current?.focus();
+  }
+
+  function handleLogoutClick() {
+    if (!confirmingLogout) {
+      setMenuState("confirm-logout");
+      return;
+    }
+    popoverRef.current?.focus({ preventScroll: true });
+    setMenuState("open");
+    onLogout();
+  }
+
+  const handleEscape = useEffectEvent(() => {
+    if (confirmingLogout) {
+      cancelLogout();
+    } else {
+      closeAccountMenu();
+    }
+  });
 
   useEffect(() => {
     if (!isOpen) {
@@ -59,7 +89,7 @@ export function AccountMenu({
 
     function handlePointerDown(event: PointerEvent) {
       if (event.target instanceof Node && !containerRef.current?.contains(event.target)) {
-        setIsOpen(false);
+        setMenuState("closed");
       }
     }
 
@@ -68,8 +98,7 @@ export function AccountMenu({
         return;
       }
       event.preventDefault();
-      setIsOpen(false);
-      triggerRef.current?.focus();
+      handleEscape();
     }
 
     document.addEventListener("pointerdown", handlePointerDown);
@@ -85,11 +114,11 @@ export function AccountMenu({
     if (nextTarget instanceof Node && containerRef.current?.contains(nextTarget)) {
       return;
     }
-    setIsOpen(false);
+    setMenuState("closed");
   }
 
   function closeAccountMenu() {
-    setIsOpen(false);
+    setMenuState("closed");
     triggerRef.current?.focus();
   }
 
@@ -102,19 +131,17 @@ export function AccountMenu({
     <div className="account-menu" onBlur={handleAccountBlur} ref={containerRef}>
       <button
         aria-controls={isOpen ? ACCOUNT_POPOVER_ID : undefined}
+        aria-description="Signed in"
         aria-expanded={isOpen}
         aria-haspopup="dialog"
         className="account-menu-trigger"
-        onClick={() => {
-          setIsOpen((current) => !current);
-        }}
+        onClick={() => setMenuState(isOpen ? "closed" : "open")}
         ref={triggerRef}
         type="button"
       >
+        <CheckCircleIcon aria-hidden="true" className="account-menu-status" />
         <span className="account-menu-name" title={viewerName}>{viewerName}</span>
-        <svg aria-hidden="true" viewBox="0 0 16 16">
-          <path d="m4 6 4 4 4-4" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.6" />
-        </svg>
+        <ChevronDownIcon aria-hidden="true" className="account-menu-chevron" />
       </button>
 
       {isOpen ? (
@@ -135,8 +162,15 @@ export function AccountMenu({
                 ref={refreshRef}
                 type="button"
               >
+                <ArrowPathIcon aria-hidden="true" />
                 {isLoadingDashboard ? "Loading..." : "Load / Refresh"}
               </button>
+              {lastSyncedAt ? (
+                <div className="account-menu-sync">
+                  <ClockIcon aria-hidden="true" />
+                  Last sync: <time dateTime={lastSyncedAt}>{formatLastSync(lastSyncedAt)}</time>
+                </div>
+              ) : null}
               <div className="account-menu-divider" />
               <p className="eyebrow">Switch venue</p>
               <VenuePicker
@@ -152,15 +186,28 @@ export function AccountMenu({
             </>
           ) : null}
 
-          <button
-            className="account-menu-logout"
-            disabled={isLoggingOut}
-            onClick={onLogout}
-            ref={logoutRef}
-            type="button"
+          <div
+            className="account-menu-logout-actions"
+            // Keep focus in the popover until the click handler moves it, including in Safari.
+            onMouseDown={(event) => event.preventDefault()}
           >
-            {isLoggingOut ? "Logging out..." : "Logout"}
-          </button>
+            {confirmingLogout ? (
+              <button autoFocus className="secondary-button" onClick={cancelLogout} type="button">
+                <XMarkIcon aria-hidden="true" />
+                Cancel
+              </button>
+            ) : null}
+            <button
+              className="account-menu-logout"
+              disabled={isLoggingOut}
+              onClick={handleLogoutClick}
+              ref={logoutRef}
+              type="button"
+            >
+              <ArrowRightStartOnRectangleIcon aria-hidden="true" />
+              {isLoggingOut ? "Logging out..." : confirmingLogout ? "Confirm logout" : "Logout"}
+            </button>
+          </div>
         </section>
       ) : null}
     </div>

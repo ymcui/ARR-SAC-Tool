@@ -244,6 +244,48 @@ describe("AnalyticsPanel", () => {
     expect(screen.getByText("No paired recommendation scores yet.")).toBeInTheDocument();
   });
 
+  it("shows four matching empty score panels when all histogram counts are zero", () => {
+    renderAnalytics({
+      overallAssessmentHistogram: analyticsFixture.overallAssessmentHistogram.map((bin) => ({ ...bin, count: 0 })),
+      metaReviewDistribution: [],
+      pairedScatter: []
+    }, []);
+
+    for (const title of [
+      "Overall and reviewer score distributions",
+      "Individual overall scores",
+      "Meta-review and confidence score distribution",
+      "Meta-review score vs overall assessment"
+    ]) {
+      const panel = screen.getByRole("heading", { name: title }).closest<HTMLElement>(".chart-surface")!;
+      expect(panel.querySelector(".empty-state.inset .empty-state-icon")).toBeInTheDocument();
+      expect(panel.querySelector(".chart-frame, .score-series-legend")).not.toBeInTheDocument();
+      expect(within(panel).getByRole("button", { name: "More information" })).toHaveAccessibleDescription();
+    }
+    expect(screen.queryByText(/^0 reviews:/)).not.toBeInTheDocument();
+  });
+
+  it("keeps the review count for an unscored paper without drawing score distributions", () => {
+    renderAnalytics({ ...analyticsFixture, overallAssessmentHistogram: [] }, [papersFixture[0]]);
+
+    expect(screen.getByText("0 reviews: 1 paper (100%)")).toBeInTheDocument();
+    expect(screen.getByText("No reviewer scores yet.")).toBeInTheDocument();
+    expect(screen.getByText("No individual overall scores yet.")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Score series")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Individual overall score series")).not.toBeInTheDocument();
+  });
+
+  it("plots available reviewer scores independently of individual overall scores", () => {
+    renderAnalytics({ ...analyticsFixture, overallAssessmentHistogram: [] }, [
+      { ...papersFixture[0], completedReviews: 1, reviewerConfidence: { average: 4, values: [4] } }
+    ]);
+
+    expect(screen.getByLabelText("Score series")).toHaveTextContent(/^Confidence$/);
+    expect(screen.queryByText("No reviewer scores yet.")).not.toBeInTheDocument();
+    expect(screen.getByText("No individual overall scores yet.")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Individual overall score series")).not.toBeInTheDocument();
+  });
+
   it("shows meta-review confidence only when meta-review confidence scores are available", () => {
     const papersWithMetaReviewConfidence = papersFixture.map((paper) =>
       paper.paperNumber === 3 ? { ...paper, metaReviewConfidence: { average: 4, values: [4] } } : paper

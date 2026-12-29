@@ -34,6 +34,14 @@ export function formatLastSync(isoTimestamp: string | undefined): string {
   return parsed.toLocaleString();
 }
 
+export function paperExportFilename(venueName: string, exportedAt: Date): string {
+  const venue = venueName.replace(/[^\p{L}\p{N}._-]+/gu, "_").replace(/^[._-]+|[._-]+$/g, "");
+  const year = exportedAt.getFullYear();
+  const month = String(exportedAt.getMonth() + 1).padStart(2, "0");
+  const day = String(exportedAt.getDate()).padStart(2, "0");
+  return `${venue || "venue"}_Papers_${year}-${month}-${day}.xlsx`;
+}
+
 export function percent(part: number, whole: number): number {
   if (!whole) {
     return 0;

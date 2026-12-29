@@ -48,7 +48,15 @@ class AuthenticationServiceError(Exception):
 
 
 class DashboardFetchError(Exception):
-    pass
+    @property
+    def is_transient(self) -> bool:
+        cause = self.__cause__
+        if cause is None:
+            return False
+        status = _exception_status(cause)
+        if status is not None:
+            return status == 408 or status >= 500
+        return isinstance(cause, (requests.RequestException, ConnectionError, TimeoutError))
 
 
 class DashboardAuthenticationError(DashboardFetchError):
@@ -59,8 +67,17 @@ class DashboardRateLimitError(DashboardFetchError):
     pass
 
 
+def _exception_response(exc: BaseException) -> Any:
+    # The SDK can omit the status from its error payload while wrapping an HTTPError.
+    if isinstance(exc, openreview.OpenReviewException):
+        http_error = exc.__cause__ or exc.__context__
+        if isinstance(http_error, requests.HTTPError) and http_error.response is not None:
+            return http_error.response
+    return getattr(exc, "response", None)
+
+
 def _exception_status(exc: BaseException) -> int | None:
-    response = getattr(exc, "response", None)
+    response = _exception_response(exc)
     response_status = getattr(response, "status_code", None)
     if isinstance(response_status, int):
         return response_status
@@ -84,7 +101,7 @@ def _exception_status(exc: BaseException) -> int | None:
 
 def _exception_value(exc: BaseException, target_key: str) -> Any:
     pending: List[Any] = list(getattr(exc, "args", ()))
-    response = getattr(exc, "response", None)
+    response = _exception_response(exc)
     response_json = getattr(response, "json", None)
     if callable(response_json):
         try:

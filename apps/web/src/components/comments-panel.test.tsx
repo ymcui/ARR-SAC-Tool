@@ -88,12 +88,19 @@ const papersFixture: PaperRecord[] = [
   }
 ];
 
+function commentMetric(label: string) {
+  const summary = screen.getByLabelText("Comments summary");
+  const card = within(summary).getByText(label).closest<HTMLElement>(".paper-metric")!;
+  return within(card).getByRole("definition");
+}
+
 describe("CommentsPanel", () => {
   it("uses an explicit API comment total for the title pill", () => {
     render(createElement(CommentsPanel, { comments: commentsFixture, totalComments: 19 }));
 
     expect(screen.getByLabelText("19 comments")).toHaveTextContent("19");
     expect(screen.queryByLabelText("3 comments")).not.toBeInTheDocument();
+    expect(commentMetric("Papers with posts")).toHaveTextContent(/^2$/);
   });
 
   it("renders an empty state when there are no comments", () => {
@@ -111,6 +118,32 @@ describe("CommentsPanel", () => {
     expect(within(typeFilter).getByRole("option", { name: "Author Response (1)" })).toHaveValue("Author Response");
     expect(within(typeFilter).getByRole("option", { name: "Confidential Comment (1)" })).toHaveValue("Confidential Comment");
     expect(within(typeFilter).getByRole("option", { name: "Official Comment (1)" })).toHaveValue("Official Comment");
+  });
+
+  it("counts nested posts and keeps the venue summary when filtering by type", async () => {
+    const user = userEvent.setup();
+    const comments = structuredClone(commentsFixture);
+    const root = comments[0].items[0];
+    root.type = "Review Issue";
+    root.children[0].type = "Author-Editor Confidential";
+    root.children.push({ ...root.children[0], noteId: "pc", type: "Program Chairs" });
+    const papers = [42, 88, 107].map((paperNumber) => ({
+      ...papersFixture[0],
+      paperNumber,
+      paperId: `paper${paperNumber}`
+    }));
+    render(<CommentsPanel comments={comments} papers={papers} />);
+
+    expect(commentMetric("Papers with posts")).toHaveTextContent(/^2\s*\/\s*3$/);
+    expect(commentMetric("Review issues")).toHaveTextContent(/^1\s*\/\s*4$/);
+    expect(commentMetric("Confidential")).toHaveTextContent(/^2\s*\/\s*4$/);
+    expect(commentMetric("Program chairs")).toHaveTextContent(/^1\s*\/\s*4$/);
+
+    await user.selectOptions(screen.getByLabelText("Type"), "Confidential Comment");
+    expect(screen.queryByRole("button", { name: /paper 42/i })).not.toBeInTheDocument();
+    expect(commentMetric("Papers with posts")).toHaveTextContent(/^2\s*\/\s*3$/);
+    expect(commentMetric("Confidential")).toHaveTextContent(/^2\s*\/\s*4$/);
+    expect(commentMetric("Program chairs")).toHaveTextContent(/^1\s*\/\s*4$/);
   });
 
   it("collapses paper comment groups by default and shows post counts", async () => {
@@ -143,7 +176,35 @@ describe("CommentsPanel", () => {
     expect(screen.getByText("Please clarify the evaluation setup.")).toBeInTheDocument();
     expect(screen.getByText("We added the missing baseline detail.")).toBeInTheDocument();
     expect(screen.getByText("Open forum")).toBeInTheDocument();
+    const [comment] = commentsFixture[0].items;
+    const links = screen.getAllByRole("link", { name: "View on OpenReview" });
+    expect(links.map((link) => link.getAttribute("href"))).toEqual([comment.link, comment.children[0].link]);
+    expect(links[0].closest(".thread-meta")).toHaveTextContent(comment.date);
+    expect(links[1].closest(".thread-meta")).toHaveTextContent(comment.children[0].date);
+    expect(screen.queryByText("View on OpenReview")).not.toBeInTheDocument();
     expect(screen.queryByText("Needs SAC attention.")).not.toBeInTheDocument();
+  });
+
+  it("opens the paper forum from the expanded header without toggling the thread", async () => {
+    render(<CommentsPanel comments={commentsFixture} />);
+    const user = userEvent.setup();
+    const toggle = screen.getByRole("button", { name: /paper 42/i });
+    expect(screen.queryByRole("link", { name: "Open forum" })).not.toBeInTheDocument();
+
+    await user.click(toggle);
+    const forum = screen.getByRole("link", { name: "Open forum" });
+    expect(toggle.closest(".paper-thread-header")).toContainElement(forum);
+    expect(toggle).not.toContainElement(forum);
+    expect(forum).toHaveAttribute("href", commentsFixture[0].forumUrl);
+    expect(forum).toHaveAttribute("target", "_blank");
+    expect(forum).toHaveAttribute("rel", "noreferrer");
+    await user.tab();
+    expect(forum).toHaveFocus();
+    await user.click(forum);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+
+    await user.click(toggle);
+    expect(forum).not.toBeInTheDocument();
   });
 
   it("shows overall score context beside the paper number when paper data is available", () => {

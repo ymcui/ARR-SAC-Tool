@@ -1,6 +1,6 @@
 {
   "name": "@arr-sac/web",
-  "version": "2.13.0",
+  "version": "3.0.0",
   "private": true,
   "scripts": {
     "dev": "next dev --port 8000",
@@ -9,8 +9,6 @@
     "test": "vitest"
   },
   "dependencies": {
-    "@fontsource/ibm-plex-mono": "latest",
-    "@fontsource/ibm-plex-sans": "latest",
     "@heroicons/react": "^2.2.0",
     "next": "^16.4.6",
     "react": "^19.2.0",

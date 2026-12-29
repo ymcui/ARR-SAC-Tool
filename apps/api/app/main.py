@@ -264,7 +264,12 @@ def create_app(
                     detail="The dashboard load is still running. Try again in a moment.",
                 )
 
-            cached = app.state.sessions.get_cached_dashboard(session_id, venueId)
+            # A waiting request must report the result of the load it joined.
+            cached = (
+                app.state.sessions.get_cached_dashboard(session_id, venueId)
+                if dashboard_load.error is None
+                else None
+            )
             if cached is not None:
                 set_progress(
                     "ready",
@@ -310,9 +315,9 @@ def create_app(
                 raise HTTPException(status_code=429, detail=load_error) from exc
             except DashboardFetchError as exc:
                 load_error = str(exc)
-                load_error_status = 400
+                load_error_status = 502 if exc.is_transient else 400
                 set_progress("error", load_error, 0, 0, done=True, error=load_error)
-                raise HTTPException(status_code=400, detail=load_error) from exc
+                raise HTTPException(status_code=load_error_status, detail=load_error) from exc
             except Exception as exc:
                 logger.exception("Unhandled dashboard fetch error for venue %s", venueId)
                 load_error = "The dashboard could not be loaded from OpenReview."

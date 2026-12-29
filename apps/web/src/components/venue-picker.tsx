@@ -1,7 +1,13 @@
 "use client";
 
 import { ArrowRightIcon, CheckIcon, ChevronDownIcon } from "@heroicons/react/20/solid";
-import { ClipboardDocumentCheckIcon, DocumentTextIcon } from "@heroicons/react/24/outline";
+import {
+  ClipboardDocumentCheckIcon,
+  ClockIcon,
+  DocumentMagnifyingGlassIcon,
+  DocumentTextIcon,
+  PencilSquareIcon
+} from "@heroicons/react/24/outline";
 import { useEffect, useRef, useState } from "react";
 
 import { VenueIdCombobox } from "@/components/venue-id-combobox";
@@ -44,8 +50,8 @@ export function VenuePicker({
   }
 
   useEffect(() => {
-    if (manual) input.current?.focus();
-  }, [manual]);
+    if (manual) input.current?.focus({ preventScroll: !currentVenueId });
+  }, [manual, currentVenueId]);
 
   function renderVenueCard(venue: VenueOption, headingId: string) {
     const current = venue.venueId === currentVenueId;
@@ -55,42 +61,54 @@ export function VenuePicker({
         <button
           aria-current={current ? "true" : undefined}
           aria-describedby={headingId}
-          className="venue-option"
+          className={lastUsed ? "venue-option venue-option-recent" : "venue-option"}
           disabled={isBusy || current}
           onClick={() => onSelect(venue.venueId)}
           title={venue.venueId}
           type="button"
         >
-          <strong>{venue.name}</strong>
+          <span className="venue-option-name">
+            <strong>{venue.name}</strong>
+            {lastUsed ? (
+              <small>
+                <ClockIcon aria-hidden="true" />
+                Last used
+              </small>
+            ) : null}
+          </span>
           <span className="venue-role" title="OpenReview role">{venue.role}</span>
-          {lastUsed ? <small>Last used</small> : null}
           {current ? <CheckIcon aria-hidden="true" /> : <ArrowRightIcon aria-hidden="true" />}
         </button>
       </li>
     );
   }
 
+  const stages = groups.length > 0 ? (
+    <div className="venue-stages">
+      {groups.map(({ name, key, Icon, items }) => {
+        const headingId = `${prefix}-${key}-title`;
+        return (
+          <section aria-labelledby={headingId} className={`venue-stage venue-stage-${key}`} key={key}>
+            <div className="venue-stage-header">
+              {currentVenueId ? <Icon aria-hidden="true" /> : null}
+              <div className="venue-stage-title">
+                <h3 id={headingId}>{name}</h3>
+                <span className="title-count-pill">{items.length}</span>
+              </div>
+              {!currentVenueId ? <img alt="" src={`/venue-${key}.webp`} width={160} height={80} /> : null}
+            </div>
+            <ul className="venue-options" role="list">
+              {items.map((venue) => renderVenueCard(venue, headingId))}
+            </ul>
+          </section>
+        );
+      })}
+    </div>
+  ) : null;
+
   return (
     <div className="venue-picker">
-      {groups.length > 0 ? (
-        <div className="venue-stages">
-          {groups.map(({ name, key, Icon, items }) => {
-            const headingId = `${prefix}-${key}-title`;
-            return (
-              <section aria-labelledby={headingId} className={`venue-stage venue-stage-${key}`} key={key}>
-                <div className="venue-stage-header">
-                  <Icon aria-hidden="true" />
-                  <h3 id={headingId}>{name}</h3>
-                  <span className="title-count-pill">{items.length}</span>
-                </div>
-                <ul className="venue-options" role="list">
-                  {items.map((venue) => renderVenueCard(venue, headingId))}
-                </ul>
-              </section>
-            );
-          })}
-        </div>
-      ) : null}
+      {stages}
       <button
         aria-expanded={manual}
         className="venue-manual-toggle"
@@ -98,8 +116,9 @@ export function VenuePicker({
         onClick={() => setManual(!manual)}
         type="button"
       >
+        <PencilSquareIcon aria-hidden="true" strokeWidth={1.9} />
         Enter venue ID manually
-        <ChevronDownIcon aria-hidden="true" />
+        <ChevronDownIcon aria-hidden="true" className="venue-manual-chevron" />
       </button>
       {manual ? (
         <form
@@ -111,7 +130,9 @@ export function VenuePicker({
         >
           <div className="field">
             <div className="field-label-row">
-              <label htmlFor={inputId}><span>Venue ID</span></label>
+              <label className={currentVenueId ? undefined : "sr-only"} htmlFor={inputId}>
+                <span>Venue ID</span>
+              </label>
               <VenueIdHelp tooltipId={`${inputId}-help`} />
             </div>
             <VenueIdCombobox
@@ -144,17 +165,28 @@ type VenueChooserProps = Pick<VenuePickerProps, "recentVenueIds" | "isBusy" | "o
 
 export function VenueChooser({ venues, error, loadError, onRetry, initialDraft, ...picker }: VenueChooserProps) {
   const [draft, setDraft] = useState(initialDraft);
+  const findingVenues = venues === null;
   return (
-    <section className={venues?.length ? "venue-chooser" : "venue-chooser panel"} aria-labelledby="venue-chooser-title">
-      <div className="section-header">
-        <div>
-          <p className="eyebrow">OpenReview workspace</p>
-          <h2 id="venue-chooser-title">Choose a venue</h2>
+    <section
+      className={venues?.length ? "venue-chooser" : "venue-chooser panel"}
+      aria-labelledby={findingVenues ? undefined : "venue-chooser-title"}
+    >
+      {!findingVenues ? (
+        <div className="section-header">
+          <div>
+            <p className="eyebrow">OpenReview workspace</p>
+            <h2 id="venue-chooser-title">Choose a venue</h2>
+          </div>
         </div>
-      </div>
+      ) : null}
       {loadError ? <div className="error-banner" role="alert">{loadError}</div> : null}
-      {venues === null ? (
-        <p className="venue-discovery-status" role="status">Finding your venues…</p>
+      {findingVenues ? (
+        <p className="workspace-loading" role="status" aria-atomic="true">
+          <span className="workspace-loading-icon" aria-hidden="true">
+            <DocumentMagnifyingGlassIcon />
+          </span>
+          Finding your venues…
+        </p>
       ) : (
         <>
           {venues.length === 0 ? (

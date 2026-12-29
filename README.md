@@ -1,4 +1,14 @@
-# ARR SAC Tool
+<p align="center">
+    <img src="./assets/logo.png" width="420" alt="ARR SAC Tool" />
+</p>
+
+<p align="center">
+    <a href="./CHANGELOG.md"><img src="https://img.shields.io/github/v/tag/ymcui/ARR-SAC-Tool?sort=semver&amp;label=version" alt="Release Version" /></a>
+    <a href="./LICENSE"><img src="https://img.shields.io/github/license/ymcui/ARR-SAC-Tool" alt="License" /></a>
+    <a href="#requirements"><img src="https://img.shields.io/badge/Node.js-20.19.0%2B-43853D?logo=nodedotjs&amp;logoColor=white" alt="Node.js 20.19.0+" /></a>
+    <a href="#requirements"><img src="https://img.shields.io/badge/Python-3.9%2B-3776AB?logo=python&amp;logoColor=white" alt="Python 3.9+" /></a>
+    <a href="https://github.com/ymcui/ARR-SAC-Tool/commits/main/"><img src="https://img.shields.io/github/last-commit/ymcui/ARR-SAC-Tool" alt="Last Commit" /></a>
+</p>
 
 A dashboard for Senior Area Chairs (SACs) during ACL Rolling Review (ARR) and the commitment stage of supported conferences. By default, it runs on your own computer.
 
@@ -9,28 +19,24 @@ A dashboard for Senior Area Chairs (SACs) during ACL Rolling Review (ARR) and th
 - Confidential comments and issue reports about reviews and meta-reviews in **Comments**
 - Commitment-stage ranking fields, including XLSX export for offline SAC ranking
 
-![banner](./assets/banner.jpg)
+<p align="center">
+    <img src="./assets/banner.jpg" alt="Dashboard preview showing paper and review status" />
+</p>
 
 > [!NOTE]
-> - Use the latest code when available (an icon will show if there are updates) to get the latest features and bug fixes.
+> - Use the latest code when available (an icon will show) to get the latest features and bug fixes.
 > - For detailed changelog, please check [CHANGELOG.md](./CHANGELOG.md).
 
 ## Latest Supported Venues
 
-#### ARR Stage
+The following venues are actually verified and used. The tool may also work for other venues. Give it a try.
 
-- aclweb.org/ACL/ARR/2026/January
-- aclweb.org/ACL/ARR/2026/March
-- aclweb.org/ACL/ARR/2026/May
-- **aclweb.org/ACL/ARR/2026/August**
+**ARR Stage:** 
+- aclweb.org/ACL/ARR/2026/January, aclweb.org/ACL/ARR/2026/March, aclweb.org/ACL/ARR/2026/May, aclweb.org/ACL/ARR/2026/August
 
-#### Commitment Stage
-
+**Commitment Stage:**
 - aclweb.org/ACL/2026/Conference
-- **EMNLP/2026/Conference**
-
-> [!NOTE]
-> The tool may also work for other venues not listed above. Give it a try.
+- EMNLP/2026/Conference
 
 ## Requirements
 
@@ -91,7 +97,7 @@ The venue ID is the part of the OpenReview URL after `https://openreview.net/gro
 
 <p align="center">
     <br>
-    <img src="./assets/2-venue.png" width="600"/>
+    <img src="./assets/venue-picker.png" width="600" alt="Venue picker with ARR review cycles and commitment conferences" />
     <br>
 </p>
 
@@ -103,7 +109,7 @@ The summary shows how many papers have at least three reviews (**Ready for rebut
 
 <p align="center">
     <br>
-    <img src="./assets/3-paper-view.png" width="800"/>
+    <img src="./assets/arr-paper-details.png" width="800" alt="ARR paper with reviewer scores and an expanded meta-review" />
     <br>
 </p>
 
@@ -113,7 +119,7 @@ Use **Area Chairs** to track review and meta-review progress for each AC.
 
 <p align="center">
     <br>
-    <img src="./assets/4-ac-dashboard.png" width="800"/>
+    <img src="./assets/area-chairs.png" width="800" alt="Review and meta-review progress by area chair" />
     <br>
 </p>
 
@@ -121,7 +127,7 @@ Click an AC to see their assigned papers and the status of each one. Use **Copy 
 
 <p align="center">
     <br>
-    <img src="./assets/4-ac-dashboard-detail.png" width="800"/>
+    <img src="./assets/area-chair-assignments.png" width="800" alt="Papers assigned to one area chair and their review status" />
     <br>
 </p>
 
@@ -131,7 +137,7 @@ Click an AC to see their assigned papers and the status of each one. Use **Copy 
 
 <p align="center">
     <br>
-    <img src="./assets/8-alerts.png" width="800"/>
+    <img src="./assets/review-alerts.png" width="800" alt="Review alerts with a delay notification and the area chair’s reply" />
     <br>
 </p>
 
@@ -141,7 +147,7 @@ Click an AC to see their assigned papers and the status of each one. Use **Copy 
 
 <p align="center">
     <br>
-    <img src="./assets/5-comments.png" width="800"/>
+    <img src="./assets/paper-comments.png" width="800" alt="Confidential discussion between authors and an area chair" />
     <br>
 </p>
 
@@ -151,7 +157,7 @@ In `Analytics`, you can view various metrics and visualizations related to the p
 
 <p align="center">
     <br>
-    <img src="./assets/6-analytics.png" width="800"/>
+    <img src="./assets/arr-analytics.png" width="800" alt="ARR paper types, review counts and score distributions" />
     <br>
 </p>
 
@@ -163,7 +169,7 @@ To rank papers offline, click **Export XLSX** on the **Papers** page. The workbo
 
 <p align="center">
     <br>
-    <img src="./assets/7-commitment.png" width="800"/>
+    <img src="./assets/commitment-papers.png" width="800" alt="Commitment-stage papers and the Export XLSX button" />
     <br>
 </p>
 

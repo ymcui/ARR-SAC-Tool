@@ -20,19 +20,21 @@ const baseProps = {
 };
 
 describe("AccountMenu", () => {
-  it("reveals venue controls and standalone logout from the username trigger", async () => {
+  it("reveals venue controls and requires confirmation before logout", async () => {
     const onLoadOrRefresh = vi.fn();
     const onLogout = vi.fn();
     render(createElement(AccountMenu, { ...baseProps, onLoadOrRefresh, onLogout }));
     const user = userEvent.setup();
 
     const trigger = screen.getByRole("button", { name: "Test SAC" });
+    expect(trigger).toHaveAccessibleDescription("Signed in");
     expect(trigger).toHaveAttribute("aria-haspopup", "dialog");
     expect(trigger).toHaveAttribute("aria-expanded", "false");
     expect(screen.queryByLabelText("Venue ID")).not.toBeInTheDocument();
 
     await user.click(trigger);
     expect(screen.getByRole("button", { name: "Load / Refresh" })).toHaveFocus();
+    expect(screen.queryByText(/^Last sync:/i)).not.toBeInTheDocument();
     expect(screen.queryByLabelText("Venue ID")).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Enter venue ID manually" }));
     const input = screen.getByLabelText("Venue ID");
@@ -57,6 +59,53 @@ describe("AccountMenu", () => {
     await user.click(screen.getByRole("button", { name: "Enter venue ID manually" }));
     await user.click(screen.getByLabelText("Venue ID"));
     await user.click(screen.getByRole("button", { name: "Logout" }));
+    expect(onLogout).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Cancel" })).toHaveFocus();
+    await user.click(screen.getByRole("button", { name: "Confirm logout" }));
+    expect(onLogout).toHaveBeenCalledTimes(1);
+  });
+
+  it("cancels logout in place and forgets confirmation when the menu closes", async () => {
+    const onLogout = vi.fn();
+    render(<AccountMenu {...baseProps} onLogout={onLogout} />);
+    const user = userEvent.setup();
+    const trigger = screen.getByRole("button", { name: "Test SAC" });
+    const logout = () => screen.getByRole("button", { name: "Logout" });
+
+    await user.click(trigger);
+    await user.click(logout());
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(logout()).toHaveFocus();
+    await user.click(logout());
+    await user.keyboard("{Escape}");
+    expect(logout()).toHaveFocus();
+    await user.keyboard("{Escape}");
+    expect(trigger).toHaveFocus();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+
+    await user.click(trigger);
+    await user.click(logout());
+    await user.click(document.body);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    await user.click(trigger);
+    expect(logout()).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Confirm logout" })).not.toBeInTheDocument();
+    expect(onLogout).not.toHaveBeenCalled();
+  });
+
+  it("defaults to Cancel before a venue is selected and accepts explicit keyboard confirmation", async () => {
+    const onLogout = vi.fn();
+    render(<AccountMenu {...baseProps} venueId="" onLogout={onLogout} />);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Test SAC" }));
+    await user.keyboard("{Enter}");
+    expect(screen.getByRole("button", { name: "Cancel" })).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(onLogout).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Logout" })).toHaveFocus();
+    await user.keyboard("{Enter}{Tab}");
+    expect(screen.getByRole("button", { name: "Confirm logout" })).toHaveFocus();
+    await user.keyboard("{Enter}");
     expect(onLogout).toHaveBeenCalledTimes(1);
   });
 
@@ -147,6 +196,8 @@ describe("AccountMenu", () => {
     expect(logoutButton).toHaveFocus();
 
     await user.click(logoutButton);
+    expect(onLogout).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Confirm logout" }));
     expect(onLogout).toHaveBeenCalledTimes(1);
   });
 

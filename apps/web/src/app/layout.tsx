@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 import "@/app/globals.css";
 
 export const metadata: Metadata = {
-  title: "SAC Monitor",
+  title: "ARR SAC Tool",
   description: "Local OpenReview dashboard for ARR Senior Area Chairs."
 };
 

@@ -23,9 +23,12 @@ describe("LoginPanel", () => {
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Close" })).not.toBeInTheDocument();
     expect(container.querySelector(".modal-backdrop")).not.toBeInTheDocument();
-    expect(
-      screen.getByText(/credentials are sent to the official openreview api over https/i)
-    ).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Your SAC Workspace" })).toBeVisible();
+    expect(screen.queryByRole("heading", { name: "Sign in" })).not.toBeInTheDocument();
+    const submit = screen.getByRole("button", { name: "Sign in" });
+    const note = screen.getByText("Credentials are sent to OpenReview via HTTPS.");
+    expect(submit.closest("form")).toContainElement(note);
+    expect(submit).toAppearBefore(note);
   });
 
   it("only asks for credentials and supports keyboard sign-in", async () => {

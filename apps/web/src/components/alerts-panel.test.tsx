@@ -157,10 +157,20 @@ function getAlertPaperOrder() {
     .map((button) => Number(button.textContent));
 }
 
+function alertMetricValue(label: string) {
+  const summary = screen.getByLabelText("Alerts summary");
+  const card = within(summary).getByText(label).closest<HTMLElement>(".paper-metric")!;
+  return within(card).getByRole("definition");
+}
+
 describe("AlertsPanel", () => {
   it("renders an empty state when there are no alerts", () => {
     renderAlertsPanel([]);
     expect(screen.getByLabelText("0 alerts")).toHaveTextContent("0");
+    expect(alertMetricValue("Ready")).toHaveTextContent(/0\s*\/\s*0/);
+    expect(alertMetricValue("Papers with alerts")).toHaveTextContent(/0\s*\/\s*2/);
+    expect(alertMetricValue("Emergency")).toHaveTextContent(/^0$/);
+    expect(alertMetricValue("Delay")).toHaveTextContent(/^0$/);
     expect(
       within(screen.getByLabelText("Type")).getByRole("option", {
         name: "All thread entries (0)"
@@ -222,16 +232,13 @@ describe("AlertsPanel", () => {
     const row = screen.getByRole("row", {
       name: /42 ~area_chair1 long 2 \/ 3 ready: no 1 1 3\.5 \(3\.0 \/ 4\.0\)/i
     });
-    const summary = screen.getByLabelText("Alerts summary");
     const dataRows = screen.getAllByRole("row").slice(1);
 
     expect(screen.getByLabelText("3 alerts")).toHaveTextContent("3");
-    expect(within(summary).getByText("Ready")).toBeInTheDocument();
-    expect(within(summary).getByText("1/2")).toBeInTheDocument();
-    expect(within(summary).getByText("Emergency")).toBeInTheDocument();
-    expect(within(summary).getByText("Delay")).toBeInTheDocument();
-    expect(within(summary).getByText("1")).toBeInTheDocument();
-    expect(within(summary).getByText("2")).toBeInTheDocument();
+    expect(alertMetricValue("Ready")).toHaveTextContent(/1\s*\/\s*2/);
+    expect(alertMetricValue("Emergency")).toHaveTextContent(/^1(?!\d)/);
+    expect(alertMetricValue("Delay")).toHaveTextContent(/^2(?!\d)/);
+    expect(alertMetricValue("Papers with alerts")).toHaveTextContent(/2\s*\/\s*2/);
     expect(within(dataRows[0]).getByRole("button", { name: "42" })).toBeInTheDocument();
     expect(within(dataRows[1]).getByRole("button", { name: "88" })).toBeInTheDocument();
     expect(row).toHaveAttribute("aria-expanded", "false");
@@ -251,7 +258,34 @@ describe("AlertsPanel", () => {
     expect(screen.getByText(/emergency replacement/i)).toBeInTheDocument();
     expect(screen.getByText(/finding a replacement reviewer/i)).toBeInTheDocument();
     expect(screen.getByText(/four more days/i)).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Open forum" })).toBeInTheDocument();
+    const { forumUrl, items } = alertsFixture[1];
+    expect(screen.getByRole("link", { name: "Open forum" })).toHaveAttribute("href", forumUrl);
+    const links = screen.getAllByRole("link", { name: "View on OpenReview" });
+    expect(links.map((link) => link.getAttribute("href"))).toEqual([
+      items[0].link, items[0].children[0].link, items[1].link
+    ]);
+    for (const link of links) {
+      expect(link.closest(".thread-meta")).toHaveTextContent("2026-07-03");
+      expect(link).toHaveAttribute("target", "_blank");
+      expect(link).toHaveAttribute("rel", "noreferrer");
+      expect(link).toHaveAttribute("title", "View on OpenReview");
+      expect(link.querySelector("svg")).toBeInTheDocument();
+    }
+    expect(screen.queryByText("View on OpenReview")).not.toBeInTheDocument();
+  });
+
+  it("shows a dash for zero counts and keeps badges only for positive counts", () => {
+    const emergencyOnly = { ...alertsFixture[1], items: [alertsFixture[1].items[0]] };
+    renderAlertsPanel([alertsFixture[0], emergencyOnly]);
+
+    const emergencyRow = screen.getByRole("row", { name: /^42 / });
+    const delayRow = screen.getByRole("row", { name: /^88 / });
+    for (const row of [emergencyRow, delayRow]) {
+      expect(within(row).getByRole("cell", { name: "0" })).toHaveTextContent("—");
+      expect(row.querySelectorAll(".alert-count-badge")).toHaveLength(1);
+    }
+    expect(emergencyRow.querySelector(".alert-count-badge.emergency")).toHaveTextContent("1");
+    expect(delayRow.querySelector(".alert-count-badge.delay")).toHaveTextContent("1");
   });
 
   it("does not count Official Comment replies as alert declarations", () => {
@@ -348,13 +382,27 @@ describe("AlertsPanel", () => {
     expect(getAlertPaperOrder()).toEqual([42, 88, 121]);
   });
 
-  it("filters table rows by alert type", async () => {
+  it("keeps readiness and paper coverage venue-wide when searching alert threads", async () => {
+    renderAlertsPanel([alertsFixture[1]]);
+    const user = userEvent.setup();
+    expect(alertMetricValue("Ready")).toHaveTextContent(/0\s*\/\s*1/);
+    expect(alertMetricValue("Papers with alerts")).toHaveTextContent(/1\s*\/\s*2/);
+
+    await user.type(screen.getByLabelText("Search alerts"), "no-match");
+    expect(await screen.findByText("No alerts match the current filters.")).toBeVisible();
+    expect(alertMetricValue("Ready")).toHaveTextContent(/0\s*\/\s*1/);
+    expect(alertMetricValue("Papers with alerts")).toHaveTextContent(/1\s*\/\s*2/);
+    expect(alertMetricValue("Emergency")).toHaveTextContent(/^1(?!\d)/);
+    expect(alertMetricValue("Delay")).toHaveTextContent(/^1(?!\d)/);
+  });
+
+  it("filters table rows by alert type without changing the summary", async () => {
     renderAlertsPanel();
     const user = userEvent.setup();
 
     await user.selectOptions(screen.getByLabelText("Type"), "Delay Notification");
-    expect(within(screen.getByLabelText("Alerts summary")).getByText("1")).toBeInTheDocument();
-    expect(within(screen.getByLabelText("Alerts summary")).getByText("2")).toBeInTheDocument();
+    expect(alertMetricValue("Emergency")).toHaveTextContent(/^1(?!\d)/);
+    expect(alertMetricValue("Delay")).toHaveTextContent(/^2(?!\d)/);
     const row = screen.getByRole("row", {
       name: /42 ~area_chair1 long 2 \/ 3 ready: no 0 1 3\.5 \(3\.0 \/ 4\.0\)/i
     });

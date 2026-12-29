@@ -101,7 +101,33 @@ function paperOrder() {
     .map((link) => Number(link.textContent));
 }
 
+function recommendationMetric(label: string) {
+  const summary = screen.getByLabelText("Recommendation summary");
+  const card = within(summary).getByText(label).closest<HTMLElement>(".paper-metric")!;
+  return within(card).getByRole("definition");
+}
+
 describe("RecommendationPanel", () => {
+  it("distinguishes an empty venue from an unmatched search and keeps pending papers", async () => {
+    const user = userEvent.setup();
+    const { rerender } = render(<RecommendationPanel papers={[]} />);
+    expect(screen.getByRole("heading", { name: "No papers available for recommendation." })).toBeVisible();
+    expect(screen.queryByRole("table")).not.toBeInTheDocument();
+    expect(recommendationMetric("Posted")).toHaveTextContent(/^0\s*\/\s*0$/);
+
+    rerender(<RecommendationPanel papers={[papersFixture[2]]} />);
+    expect(paperOrder()).toEqual([107]);
+    expect(recommendationMetric("Pending")).toHaveTextContent(/^1$/);
+    expect(recommendationMetric("Presentation forms")).toHaveTextContent(/^0\s*\/\s*0$/);
+    const search = screen.getByLabelText("Search recommendations");
+    await user.type(search, "unmatched");
+    expect(await screen.findByRole("heading", { name: "No recommendations match the current search." })).toBeVisible();
+    expect(screen.queryByRole("table")).not.toBeInTheDocument();
+    expect(recommendationMetric("Pending")).toHaveTextContent(/^0$/);
+    await user.clear(search);
+    expect(paperOrder()).toEqual([107]);
+  });
+
   it("renders the requested SAC recommendation fields as venue-provided text", () => {
     render(createElement(RecommendationPanel, { papers: papersFixture }));
 
@@ -138,16 +164,34 @@ describe("RecommendationPanel", () => {
     );
   });
 
-  it("filters recommendation text and updates the posted summary", async () => {
+  it("filters recommendation text and updates all four summary cards", async () => {
     render(createElement(RecommendationPanel, { papers: papersFixture }));
     const user = userEvent.setup();
-    const summary = screen.getByLabelText("Recommendation summary");
 
-    expect(within(summary).getByText("2/3")).toBeInTheDocument();
+    expect(recommendationMetric("Posted")).toHaveTextContent(/^2\s*\/\s*3$/);
+    expect(recommendationMetric("Pending")).toHaveTextContent(/^1$/);
+    expect(recommendationMetric("Presentation forms")).toHaveTextContent(/^2\s*\/\s*2$/);
+    expect(recommendationMetric("Best paper picks")).toHaveTextContent(/^1$/);
     await user.type(screen.getByLabelText("Search recommendations"), "possible findings");
 
     expect(paperOrder()).toEqual([42]);
-    expect(within(summary).getByText("1/1")).toBeInTheDocument();
+    expect(recommendationMetric("Posted")).toHaveTextContent(/^1\s*\/\s*1$/);
+    expect(recommendationMetric("Pending")).toHaveTextContent(/^0$/);
+    expect(recommendationMetric("Presentation forms")).toHaveTextContent(/^1\s*\/\s*1$/);
+    expect(recommendationMetric("Best paper picks")).toHaveTextContent(/^0$/);
+  });
+
+  it("counts forms and best paper picks only on posted recommendations", () => {
+    const papers = [
+      { ...papersFixture[0], recommendation: "", presentationForm: " " },
+      { ...papersFixture[1], recommendationPosted: false },
+      { ...papersFixture[2], presentationForm: "Poster", bestPaperRecommended: true }
+    ];
+    render(<RecommendationPanel papers={papers} />);
+
+    expect(recommendationMetric("Posted")).toHaveTextContent(/^2\s*\/\s*3$/);
+    expect(recommendationMetric("Presentation forms")).toHaveTextContent(/^1\s*\/\s*2$/);
+    expect(recommendationMetric("Best paper picks")).toHaveTextContent(/^1$/);
   });
 
   it("sorts numeric recommendation fields and keeps missing values last", async () => {

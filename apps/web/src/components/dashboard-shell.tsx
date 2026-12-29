@@ -1,12 +1,13 @@
 "use client";
 
+import { DocumentTextIcon } from "@heroicons/react/24/outline";
 import dynamic from "next/dynamic";
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { AlertsPanel } from "@/components/alerts-panel";
 import { ACDashboardPanel } from "@/components/ac-dashboard-panel";
 import { CommentsPanel } from "@/components/comments-panel";
-import { EmptyStateIcon } from "@/components/empty-state-icon";
+import { EmptyState } from "@/components/empty-state";
 import { LoginPanel } from "@/components/login-panel";
 import { formatLoadPhase, LoadProgressPanel } from "@/components/load-progress-panel";
 import { PapersPanel } from "@/components/papers-panel";
@@ -14,6 +15,7 @@ import { PaperAccessWarning } from "@/components/paper-access-warning";
 import { RecommendationPanel } from "@/components/recommendation-panel";
 import { Toolbar } from "@/components/toolbar";
 import { VenueChooser } from "@/components/venue-picker";
+import { paperExportFilename } from "@/lib/format";
 import type { DashboardLoadProgress, DashboardResponse, SessionVenues, TabKey, VenueOption, ViewerInfo } from "@/lib/types";
 import { GITHUB_REPOSITORY_URL, LOCAL_APP_VERSION } from "@/lib/version";
 
@@ -21,17 +23,19 @@ const AnalyticsPanel = dynamic(() => import("@/components/analytics-panel"), {
   ssr: false,
   loading: () => (
     <section className="panel">
-      <div className="empty-state inset">
-        <EmptyStateIcon />
-        <h3>Preparing analytics...</h3>
-        <p>Charts will appear in a moment.</p>
-      </div>
+      <EmptyState
+        inset
+        title="Preparing analytics..."
+        description="Charts will appear in a moment."
+      />
     </section>
   )
 });
 
 const VIEWER_STORAGE_KEY = "arr-sac-dashboard.viewer";
 const VENUE_STORAGE_KEY = "arr-sac-dashboard.venue";
+const TAB_STORAGE_KEY = "arr-sac-dashboard.tab";
+const MANUAL_VENUE_STORAGE_KEY = "arr-sac-dashboard.manual-venue";
 const RECENT_VENUES_STORAGE_KEY = "arr-sac-dashboard.recent-venues";
 const MAX_RECENT_VENUES = 8;
 const DASHBOARD_RECOVERY_TIMEOUT_MS = 120000;
@@ -346,17 +350,38 @@ function addRecentVenueId(venueId: string, recentVenueIds: string[]): string[] {
   return nextVenueIds;
 }
 
-function saveSession(viewer: ViewerInfo | null, venueId?: string) {
+type SavedWorkspace = { venueId: string; tab: TabKey; manual: boolean };
+
+function readWorkspace(): SavedWorkspace | null {
+  const venueId = window.sessionStorage.getItem(VENUE_STORAGE_KEY)?.trim();
+  if (!venueId) return null;
+
+  const savedTab = window.sessionStorage.getItem(TAB_STORAGE_KEY);
+  return {
+    venueId,
+    tab: [...TABS, ...COMMITMENT_TABS].find((tab) => tab.key === savedTab)?.key ?? "papers",
+    manual: window.sessionStorage.getItem(MANUAL_VENUE_STORAGE_KEY) === venueId
+  };
+}
+
+function saveSession(viewer: ViewerInfo | null, workspace?: SavedWorkspace) {
   try {
     if (viewer) {
       window.sessionStorage.setItem(VIEWER_STORAGE_KEY, JSON.stringify(viewer));
     } else {
       window.sessionStorage.removeItem(VIEWER_STORAGE_KEY);
     }
-    if (venueId) {
-      window.sessionStorage.setItem(VENUE_STORAGE_KEY, venueId);
+    if (workspace) {
+      window.sessionStorage.setItem(VENUE_STORAGE_KEY, workspace.venueId);
+      window.sessionStorage.setItem(TAB_STORAGE_KEY, workspace.tab);
     } else {
       window.sessionStorage.removeItem(VENUE_STORAGE_KEY);
+      window.sessionStorage.removeItem(TAB_STORAGE_KEY);
+    }
+    if (workspace?.manual) {
+      window.sessionStorage.setItem(MANUAL_VENUE_STORAGE_KEY, workspace.venueId);
+    } else {
+      window.sessionStorage.removeItem(MANUAL_VENUE_STORAGE_KEY);
     }
   } catch {
     // The signed-in session can still work without browser storage.
@@ -400,6 +425,7 @@ export function DashboardShell({ configuredApiOrigin }: { configuredApiOrigin?: 
   const [isLoggingOut, setIsLoggingOut] = useState(false);
   const [isLoadingDashboard, setIsLoadingDashboard] = useState(false);
   const [hasRestoredSession, setHasRestoredSession] = useState(false);
+  const [pendingWorkspace, setPendingWorkspace] = useState<SavedWorkspace | null>(null);
   const [loadProgress, setLoadProgress] = useState<DashboardLoadProgress | null>(null);
   const [exportError, setExportError] = useState<string | null>(null);
   const [recentVenueIds, setRecentVenueIds] = useState<string[]>([]);
@@ -415,9 +441,10 @@ export function DashboardShell({ configuredApiOrigin }: { configuredApiOrigin?: 
         const parsedViewer: unknown = JSON.parse(savedViewer);
         if (isViewerInfo(parsedViewer)) {
           setViewer(parsedViewer);
-          const last = window.sessionStorage.getItem(VENUE_STORAGE_KEY);
+          const saved = readWorkspace();
+          setPendingWorkspace(saved);
           const recent = readRecentVenueIds(parsedViewer.id);
-          setRecentVenueIds(last ? addRecentVenueId(last, recent) : recent);
+          setRecentVenueIds(saved ? addRecentVenueId(saved.venueId, recent) : recent);
         } else {
           saveSession(null);
         }
@@ -592,7 +619,6 @@ export function DashboardShell({ configuredApiOrigin }: { configuredApiOrigin?: 
       done: true,
       error: null
     });
-    saveSession(payload.viewer, trimmedVenueId);
     const recent = addRecentVenueId(trimmedVenueId, readRecentVenueIds(payload.viewer.id));
     writeRecentVenueIds(payload.viewer.id, recent);
     setRecentVenueIds(recent);
@@ -729,7 +755,7 @@ export function DashboardShell({ configuredApiOrigin }: { configuredApiOrigin?: 
     throw new Error(`${recoveryLabel} is still running. Try Load / Refresh again in a moment.`);
   }
 
-  async function requestDashboard(nextVenueId: string, refresh: boolean) {
+  async function requestDashboard(nextVenueId: string, refresh: boolean, restoreTab?: TabKey) {
     const trimmedVenueId = nextVenueId.trim();
     if (!trimmedVenueId) {
       setDashboardError("Enter a venue ID before loading the workspace.");
@@ -738,7 +764,7 @@ export function DashboardShell({ configuredApiOrigin }: { configuredApiOrigin?: 
 
     if (venueId.trim() !== trimmedVenueId) {
       setVenueId(trimmedVenueId);
-      setActiveTab("papers");
+      setActiveTab(restoreTab ?? "papers");
       setExportError(null);
     }
 
@@ -751,6 +777,7 @@ export function DashboardShell({ configuredApiOrigin }: { configuredApiOrigin?: 
     dashboardRequest.current = requestController;
 
     let shouldAttemptRecovery = true;
+    let venueRejected = false;
 
     try {
       const timedResponse = await fetchWithTimeout(
@@ -774,6 +801,7 @@ export function DashboardShell({ configuredApiOrigin }: { configuredApiOrigin?: 
 
       if (!response.ok) {
         shouldAttemptRecovery = response.status >= 500 || response.status === 408;
+        venueRejected = [400, 403, 404, 422].includes(response.status);
         throw await responseError(timedResponse, "Could not load the selected venue.");
       }
 
@@ -826,6 +854,10 @@ export function DashboardShell({ configuredApiOrigin }: { configuredApiOrigin?: 
 
       const progressMessage = message.trim() || "Unexpected dashboard error.";
       const dashboardMessage = formatDashboardErrorMessage(message);
+      if (restoreTab && venueRejected) {
+        saveSession(viewer);
+        setActiveTab("papers");
+      }
       setDashboardError(dashboardMessage);
       setLoadProgress({
         venueId: trimmedVenueId,
@@ -920,6 +952,7 @@ export function DashboardShell({ configuredApiOrigin }: { configuredApiOrigin?: 
     dashboardRequest.current?.abort();
     dashboardRequest.current = null;
     saveSession(null);
+    setPendingWorkspace(null);
     setViewer(null);
     setVenues(null);
     setVenueError(null);
@@ -941,8 +974,8 @@ export function DashboardShell({ configuredApiOrigin }: { configuredApiOrigin?: 
     setIsLoadingDashboard(false);
   }, [clearClientSession]);
 
-  const openOnlyVenue = useEffectEvent((id: string) => {
-    void requestDashboard(id, false);
+  const openDiscoveredVenue = useEffectEvent((id: string, refresh: boolean, tab?: TabKey) => {
+    void requestDashboard(id, refresh, tab);
   });
 
   useEffect(() => {
@@ -953,13 +986,27 @@ export function DashboardShell({ configuredApiOrigin }: { configuredApiOrigin?: 
       try {
         const result = await fetchVenues(configuredApiOrigin, controller);
         if (cancelled) return;
+        setViewer(result.viewer);
+        setVenues(result.venues);
+        setPendingWorkspace(null);
         if (result.viewer.id !== viewer?.id) {
           setRecentVenueIds(readRecentVenueIds(result.viewer.id));
           saveSession(result.viewer);
+          return;
         }
-        setViewer(result.viewer);
-        setVenues(result.venues);
-        if (result.venues.length === 1) openOnlyVenue(result.venues[0].venueId);
+        if (pendingWorkspace) {
+          const { venueId, tab, manual } = pendingWorkspace;
+          const listed = result.venues.some((venue) => venue.venueId === venueId);
+          if (listed || manual) {
+            // Direct assignments can be absent from discovery. Recheck them without the cache.
+            openDiscoveredVenue(venueId, !listed, tab);
+          } else {
+            saveSession(result.viewer);
+            setDashboardError("Your previous venue is no longer listed. Choose a venue or enter its ID manually.");
+          }
+        } else if (result.venues.length === 1) {
+          openDiscoveredVenue(result.venues[0].venueId, false);
+        }
       } catch (error) {
         if (cancelled) return;
         if (error instanceof SessionExpiredError) {
@@ -975,20 +1022,26 @@ export function DashboardShell({ configuredApiOrigin }: { configuredApiOrigin?: 
       cancelled = true;
       controller.abort();
     };
-  }, [viewer, venues, configuredApiOrigin, handleSessionExpired, isLoggingOut]);
+  }, [viewer, venues, pendingWorkspace, configuredApiOrigin, handleSessionExpired, isLoggingOut]);
+
+  const loadedDashboard =
+    dashboard?.venue.venueId.trim() === venueId.trim() ? dashboard : null;
+  const activeVenueId = loadedDashboard?.venue.venueId ?? "";
+  const activeVenueName = venues?.find((venue) => venue.venueId === activeVenueId)?.name || activeVenueId;
 
   const handleExport = useCallback(async () => {
-    if (!dashboard) {
+    if (!activeVenueId) {
       setExportError("Load a venue before exporting.");
       return;
     }
 
+    const filename = paperExportFilename(activeVenueName, new Date());
     setIsExporting(true);
     setExportError(null);
 
     try {
       const timedResponse = await fetchWithTimeout(
-        apiUrl(`/api/dashboard/export?venueId=${encodeURIComponent(dashboard.venue.venueId)}`, configuredApiOrigin),
+        apiUrl(`/api/dashboard/export?venueId=${encodeURIComponent(activeVenueId)}`, configuredApiOrigin),
         { credentials: "include" },
         EXPORT_REQUEST_TIMEOUT_MS,
         "Export timed out. Try again in a moment."
@@ -1011,9 +1064,6 @@ export function DashboardShell({ configuredApiOrigin }: { configuredApiOrigin?: 
         EXPORT_REQUEST_TIMEOUT_MS,
         "Export timed out while receiving the file. Try again in a moment."
       );
-      const disposition = response.headers.get("content-disposition") || "";
-      const filenameMatch = disposition.match(/filename="([^"]+)"/);
-      const filename = filenameMatch?.[1] ?? "paper_export.xlsx";
       const url = window.URL.createObjectURL(blob);
       const anchor = document.createElement("a");
       anchor.href = url;
@@ -1027,26 +1077,33 @@ export function DashboardShell({ configuredApiOrigin }: { configuredApiOrigin?: 
     } finally {
       setIsExporting(false);
     }
-  }, [configuredApiOrigin, dashboard, handleSessionExpired]);
+  }, [activeVenueId, activeVenueName, configuredApiOrigin, handleSessionExpired]);
 
   function handleLoadOrRefresh(nextVenueId: string) {
-    void requestDashboard(
-      nextVenueId,
-      Boolean(
-        dashboard?.venue.venueId &&
-          dashboard.venue.venueId.trim() === nextVenueId.trim()
-      )
-    );
+    setPendingWorkspace(null);
+    const id = nextVenueId.trim();
+    const listed = venues?.some((venue) => venue.venueId === id);
+    // Unlisted IDs need the same assignment check on manual entry and on restore.
+    void requestDashboard(id, !listed || dashboard?.venue.venueId.trim() === id);
   }
 
-  const loadedDashboard =
-    dashboard?.venue.venueId.trim() === venueId.trim() ? dashboard : null;
   const accessIssues = loadedDashboard?.paperAccessIssues ?? [];
   const isBusy = isAuthenticating || isLoadingDashboard || isLoggingOut;
   const visibleTabs = loadedDashboard?.venue.stage === "Commitment Stage" ? COMMITMENT_TABS : TABS;
   const selectedTab = visibleTabs.some((tab) => tab.key === activeTab) ? activeTab : "papers";
+  // Persist only the displayed workspace, never a draft or a failed venue switch.
+  useEffect(() => {
+    if (!loadedDashboard || !venues) return;
+    saveSession(loadedDashboard.viewer, {
+      venueId: activeVenueId,
+      tab: selectedTab,
+      manual: !venues.some((venue) => venue.venueId === activeVenueId)
+    });
+  }, [loadedDashboard, activeVenueId, selectedTab, venues]);
+
+  const checkingSavedVenue = pendingWorkspace !== null && venues === null;
   const showVenueChooser = Boolean(
-    hasRestoredSession && viewer && !loadedDashboard && !isLoadingDashboard
+    hasRestoredSession && viewer && !checkingSavedVenue && !loadedDashboard && !isLoadingDashboard
   );
   let loadStatusAnnouncement = "";
   if (viewer && loadProgress && !loadProgress.error) {
@@ -1080,7 +1137,8 @@ export function DashboardShell({ configuredApiOrigin }: { configuredApiOrigin?: 
             recentVenueIds={recentVenueIds}
             showTabs={viewer && loadedDashboard ? true : false}
             tabs={visibleTabs}
-            venueId={loadedDashboard?.venue.venueId ?? ""}
+            venueId={activeVenueId}
+            venueName={activeVenueName}
             venues={venues ?? []}
             venueStage={loadedDashboard?.venue.stage}
             viewer={viewer}
@@ -1088,8 +1146,15 @@ export function DashboardShell({ configuredApiOrigin }: { configuredApiOrigin?: 
         </header>
 
         <main className="workspace">
-          <p aria-atomic="true" className="sr-only" role="status">
-            {loadStatusAnnouncement}
+          <p aria-atomic="true" className={checkingSavedVenue ? "workspace-loading" : "sr-only"} role="status">
+            {checkingSavedVenue ? (
+              <>
+                <span className="workspace-loading-icon" aria-hidden="true">
+                  <DocumentTextIcon />
+                </span>
+                Restoring your workspace…
+              </>
+            ) : loadStatusAnnouncement}
           </p>
 
           {hasRestoredSession && !viewer ? (

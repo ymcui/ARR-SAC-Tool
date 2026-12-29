@@ -3,6 +3,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import pytest
+import requests
 
 from app.services import openreview_gateway
 from app.services.dashboard_logic import build_dashboard_response
@@ -214,6 +215,39 @@ def test_gateway_classifies_openreview_rate_limit_with_utc_reset_time() -> None:
             RateLimitedClient(),
             "EMNLP/2026/Conference",
         )
+
+
+@pytest.mark.parametrize(
+    "status, content_type, body",
+    [
+        (408, "text/plain", b"Request timed out"),
+        (520, "text/html", b"<html>Upstream unavailable</html>"),
+        (503, "application/json", b'{"message":"Service unavailable"}'),
+        (403, "text/plain", b"Forbidden"),
+        (429, "text/plain", b"Too many requests"),
+        (429, "application/json", b'{"details":{"resetTime":"2026-08-04T08:13:48.767Z"}}'),
+        (429, "application/problem+json", b'{"details":{"resetTime":"2026-08-04T08:13:48.767Z"}}'),
+    ],
+)
+def test_gateway_preserves_http_status_wrapped_by_openreview_sdk(monkeypatch, status, content_type, body) -> None:
+    response = requests.Response()
+    response.status_code = status
+    response.headers["Content-Type"] = content_type
+    response._content = body
+    monkeypatch.setattr(requests.Session, "send", lambda *args, **kwargs: response)
+    monkeypatch.delenv("OPENREVIEW_USERNAME", raising=False)
+    monkeypatch.delenv("OPENREVIEW_PASSWORD", raising=False)
+    client = openreview_gateway.openreview.api.OpenReviewClient(baseurl=openreview_gateway.OPENREVIEW_BASE_URL)
+
+    with client.session, pytest.raises(DashboardFetchError) as caught:
+        OpenReviewGateway().fetch_dashboard_snapshot(client, "EMNLP/2026/Conference")
+
+    if status == 429:
+        assert isinstance(caught.value, DashboardRateLimitError)
+        if "json" in content_type:
+            assert "2026-08-04 08:13:48 UTC" in str(caught.value)
+    else:
+        assert caught.value.is_transient is (status == 408 or status >= 500)
 
 
 def test_authenticate_maps_upstream_server_failure(monkeypatch) -> None:

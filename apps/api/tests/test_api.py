@@ -9,6 +9,8 @@ from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
 from pathlib import Path
 
+import pytest
+import requests
 from fastapi.testclient import TestClient
 
 from app.main import application_version, create_app
@@ -26,7 +28,9 @@ from app.services.openreview_gateway import (
     AuthenticationMfaRequired,
     AuthenticationServiceError,
     DashboardAuthenticationError,
+    DashboardFetchError,
     DashboardRateLimitError,
+    OpenReviewGateway,
 )
 from app.session_store import SessionStore
 
@@ -224,6 +228,34 @@ def test_expired_openreview_session_returns_401_and_deletes_local_session() -> N
     assert progress.status_code == 401
 
 
+@pytest.mark.parametrize(
+    "failure, expected_status",
+    [
+        (requests.Timeout(), 502),
+        (requests.ConnectionError(), 502),
+        (Exception({"status": 503}), 502),
+        (Exception({"status": 403}), 400),
+    ],
+)
+def test_venue_load_distinguishes_upstream_outages_from_rejected_venues(failure, expected_status) -> None:
+    class Gateway(OpenReviewGateway):
+        def authenticate(self, username, password):
+            return self, ViewerInfo(id="~Test_SAC1", fullname="Test SAC")
+
+        def get_group(self, venue_id):
+            raise failure
+
+    client = TestClient(create_app(gateway=Gateway(), session_store=SessionStore()))
+    client.post("/api/session/login", json={"username": "sac@example.com", "password": "password"})
+    params = {"venueId": "EMNLP/2026/Conference"}
+    response = client.get("/api/dashboard", params=params)
+    progress = client.get("/api/dashboard/progress", params=params)
+
+    assert response.status_code == expected_status
+    assert progress.json()["done"] is True
+    assert progress.json()["error"] == response.json()["detail"]
+
+
 def test_openreview_rate_limit_returns_429_and_finishes_progress() -> None:
     class RateLimitedGateway(FakeGateway):
         def fetch_dashboard_snapshot(self, client, venue_id: str, progress_callback=None) -> dict:
@@ -395,6 +427,55 @@ def test_dashboard_reuses_inflight_load_for_duplicate_refreshes() -> None:
     assert second_response.status_code == 200
     assert gateway.fetch_count == 1
     assert first_response.json()["summary"]["totalPapers"] == second_response.json()["summary"]["totalPapers"]
+
+
+@pytest.mark.parametrize("upstream_status, expected_status", [(403, 400), (503, 502)])
+def test_failed_refresh_does_not_reuse_an_earlier_snapshot(upstream_status, expected_status) -> None:
+    joined = threading.Event()
+
+    class TrackingStore(SessionStore):
+        def begin_dashboard_load(self, session_id, venue_id):
+            owner, load = super().begin_dashboard_load(session_id, venue_id)
+            if not owner:
+                joined.set()
+            return owner, load
+
+    class RefreshGateway(BlockingGateway):
+        def fetch_dashboard_snapshot(self, client, venue_id, progress_callback=None):
+            if self.fetch_count == 0:
+                self.fetch_count += 1
+                return self.snapshot
+            super().fetch_dashboard_snapshot(client, venue_id, progress_callback)
+            raise DashboardFetchError("Venue check failed.") from Exception({"status": upstream_status})
+
+    gateway = RefreshGateway(load_fixture())
+    client = TestClient(create_app(gateway=gateway, session_store=TrackingStore()))
+    client.post("/api/session/login", json={"username": "demo@example.com", "password": "secret"})
+    venue = {"venueId": "aclweb.org/ACL/ARR/2026/March"}
+    assert client.get("/api/dashboard", params=venue).status_code == 200
+
+    def refresh(load_id):
+        return client.get("/api/dashboard", params={**venue, "refresh": 1, "loadId": load_id})
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        first = executor.submit(refresh, "first")
+        assert gateway.started.wait(timeout=2)
+        second = executor.submit(refresh, "second")
+        try:
+            assert joined.wait(timeout=2)
+        finally:
+            gateway.release.set()
+        for request in (first, second):
+            response = request.result(timeout=3)
+            assert response.status_code == expected_status
+            assert response.json()["detail"] == "Venue check failed."
+
+    assert gateway.fetch_count == 2
+    assert client.get("/api/dashboard/progress", params=venue).json()["error"] == "Venue check failed."
+    export = client.get("/api/dashboard/export", params=venue)
+    assert export.status_code == (404 if upstream_status == 403 else 200)
+    assert client.get("/api/dashboard", params=venue).status_code == expected_status
+    assert gateway.fetch_count == 3
 
 
 def test_dashboard_progress_endpoint_reports_completion_state() -> None:

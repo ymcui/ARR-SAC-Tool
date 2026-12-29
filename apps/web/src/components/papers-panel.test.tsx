@@ -113,7 +113,58 @@ function getPaperOrder() {
     .map((button) => Number(button.textContent));
 }
 
+function paperMetric(label: string) {
+  const summary = screen.getByLabelText("Papers summary");
+  const card = within(summary).getByText(label).closest<HTMLElement>(".paper-metric")!;
+  return within(card);
+}
+
 describe("PapersPanel", () => {
+  it("replaces the empty table with the venue empty state and keeps the summary", () => {
+    renderPapersPanel([], "ARR Stage", undefined, []);
+
+    expect(screen.getByRole("heading", { name: "No active papers to display." })).toBeVisible();
+    expect(screen.queryByRole("table")).not.toBeInTheDocument();
+    expect(screen.queryByText(/no papers match/i)).not.toBeInTheDocument();
+    expect(screen.getByLabelText("0 papers")).toBeVisible();
+    expect(paperMetric("Ready for rebuttal").getByRole("definition")).toHaveTextContent(/0\s*\/\s*0/);
+    expect(within(screen.getByLabelText("Papers summary")).getAllByText("—")).toHaveLength(3);
+    expect(paperMetric("Missing reviews").getByRole("definition")).toHaveTextContent("0");
+  });
+
+  it("keeps withdrawn papers visible when no active papers are available", () => {
+    renderPapersPanel(withdrawnPapersFixture, "ARR Stage", undefined, []);
+
+    expect(screen.getByRole("heading", { name: "No active papers to display." })).toBeVisible();
+    expect(within(screen.getByRole("table")).getByText(withdrawnPapersFixture[0].paperTitle)).toBeVisible();
+  });
+
+  it("keeps export disabled for an empty commitment venue", () => {
+    renderPapersPanel([], "Commitment Stage", vi.fn(), []);
+
+    expect(screen.getByRole("heading", { name: "No active papers to display." })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Export XLSX" })).toBeDisabled();
+    expect(screen.queryByRole("table")).not.toBeInTheDocument();
+  });
+
+  it("distinguishes an unmatched search and restores rows when cleared", async () => {
+    renderPapersPanel();
+    const user = userEvent.setup();
+    const search = screen.getByLabelText("Search papers");
+    await user.type(search, "no-such-paper");
+
+    expect(await screen.findByRole("heading", { name: "No papers match the current search." })).toBeVisible();
+    expect(screen.queryByRole("table")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("3 papers")).toBeVisible();
+    expect(paperMetric("AC checklists").getByText("—")).toBeVisible();
+    expect(search).toHaveFocus();
+
+    await user.clear(search);
+    expect(await screen.findByRole("table")).toBeVisible();
+    expect(getPaperOrder()).toEqual([42, 88, 107]);
+    expect(screen.queryByText(/no papers match/i)).not.toBeInTheDocument();
+  });
+
   it("uses an explicit API paper total for the title pill", () => {
     render(
       createElement(PapersPanel, {
@@ -305,7 +356,19 @@ describe("PapersPanel", () => {
     expect(screen.queryByText("4.0 (4.0 / 4.0 / 4.0)")).not.toBeInTheDocument();
   });
 
-  it("centers status and score columns while emphasizing Meta and Overall", () => {
+  it("left-aligns the ARR Overall heading and summaries with different review counts", () => {
+    renderPapersPanel();
+
+    expect(screen.getByRole("columnheader", { name: "Overall" })).toHaveClass("papers-table-column-text");
+    for (const summary of ["4.0 (4.0 / 4.0 / 4.0)", "3.2 (3.0 / 3.4)"]) {
+      expect(screen.getByRole("cell", { name: summary })).toHaveClass(
+        "papers-table-column-text", "papers-table-column-priority"
+      );
+    }
+    expect(screen.getByRole("columnheader", { name: "Meta" })).toHaveClass("papers-table-column-center");
+  });
+
+  it("centers commitment status and score columns while emphasizing Meta and Overall", () => {
     const { container } = renderPapersPanel([], "Commitment Stage");
     const centeredColumns = [
       "resubmission",
@@ -358,20 +421,86 @@ describe("PapersPanel", () => {
     );
   });
 
-  it("shows scholar-style summary pills and updates them with the filtered view", async () => {
+  it("updates all four ARR cards with the filtered view while keeping the venue total", async () => {
     renderPapersPanel();
     const user = userEvent.setup();
-    const summary = screen.getByLabelText("Papers summary");
+    const search = screen.getByLabelText("Search papers");
+    const ready = paperMetric("Ready for rebuttal");
+    const missing = paperMetric("Missing reviews");
+    const checklists = paperMetric("AC checklists");
+    const meta = paperMetric("Meta-reviews");
 
-    expect(within(summary).getByText("Ready for rebuttal")).toBeInTheDocument();
-    expect(within(summary).getByText("1/3")).toBeInTheDocument();
-    expect(within(summary).getByText("Missing reviews")).toBeInTheDocument();
-    expect(within(summary).getByText("3")).toBeInTheDocument();
+    expect(ready.getByRole("definition")).toHaveTextContent(/1\s*\/\s*3/);
+    expect(ready.getByText("33%")).toBeVisible();
+    expect(missing.getByText("3")).toHaveTextContent("across 2 papers");
+    expect(missing.queryByText(/%/)).not.toBeInTheDocument();
+    expect(checklists.getByText("67%")).toBeVisible();
+    expect(meta.getByText("67%")).toBeVisible();
 
-    await user.type(screen.getByLabelText(/search papers/i), "42");
+    await user.type(search, "107");
+    expect(missing.getByText("2")).toHaveTextContent("across 1 paper");
+    expect(checklists.getByText("0%")).toBeVisible();
+    expect(meta.getByText("0%")).toBeVisible();
+    expect(screen.getByLabelText("3 papers")).toBeVisible();
 
-    expect(within(summary).getByText("1/1")).toBeInTheDocument();
-    expect(within(summary).getByText("0")).toBeInTheDocument();
+    await user.clear(search);
+    await user.type(search, "42");
+    expect(ready.getByRole("definition")).toHaveTextContent(/1\s*\/\s*1/);
+    expect(ready.getByText("100%")).toBeVisible();
+    expect(missing.getByRole("definition")).toHaveTextContent(/^0$/);
+    expect(checklists.getByText("100%")).toBeVisible();
+    expect(meta.getByText("100%")).toBeVisible();
+  });
+
+  it("explains the three-review threshold and counts only the shortfall for papers at 3/4 and 2/4", async () => {
+    const user = userEvent.setup();
+    renderPapersPanel([], "ARR Stage", undefined, [
+      papersFixture[0],
+      { ...papersFixture[1], expectedReviews: 4 }
+    ]);
+
+    const summary = within(screen.getByLabelText("Papers summary"));
+    expect(summary.getAllByRole("button")).toHaveLength(2);
+    const ready = summary.getByRole("button", { name: "About Ready for rebuttal" });
+    const missing = summary.getByRole("button", { name: "About Missing reviews" });
+    expect(paperMetric("Ready for rebuttal").getByRole("definition")).toHaveTextContent(/1\s*\/\s*2/);
+    expect(paperMetric("Missing reviews").getByText("1")).toHaveTextContent("across 1 paper");
+    expect(summary.queryByRole("tooltip")).not.toBeInTheDocument();
+
+    await user.hover(ready);
+    expect(summary.getByRole("tooltip")).toHaveTextContent(/at least 3 submitted reviews.*3\/4.*ready/i);
+    await user.unhover(ready);
+    await user.click(missing);
+    await user.unhover(missing);
+    expect(summary.getByRole("tooltip")).toHaveTextContent(/3\/4 adds 0.*2\/4 adds 1/);
+    expect(missing).toHaveAccessibleDescription(/reviews needed to reach 3 per paper/i);
+    await user.keyboard("{Escape}");
+    expect(summary.queryByRole("tooltip")).not.toBeInTheDocument();
+  });
+
+  it("counts completed checklists and scored meta-reviews independently", () => {
+    renderPapersPanel([], "ARR Stage", undefined, [{ ...papersFixture[1], acChecklistReady: false }]);
+
+    expect(paperMetric("AC checklists").getByText("0%")).toBeVisible();
+    expect(paperMetric("Meta-reviews").getByText("100%")).toBeVisible();
+  });
+
+  it("counts matching commitment papers by flag without mixing in ARR readiness or recommendation metrics", async () => {
+    renderPapersPanel([], "Commitment Stage");
+    const user = userEvent.setup();
+    const summary = within(screen.getByLabelText("Commitment papers summary"));
+    const count = (label: string) => summary.getByText(label).closest("dl")!.querySelector("dd");
+
+    for (const label of ["Resubmissions", "Issue reports", "Confidential", "Preprints"]) {
+      expect(count(label)).toHaveTextContent(/^1\s*\/\s*3$/);
+    }
+    await user.type(screen.getByLabelText("Search papers"), "88");
+    expect(count("Resubmissions")).toHaveTextContent(/^0\s*\/\s*1$/);
+    expect(count("Issue reports")).toHaveTextContent(/^1\s*\/\s*1$/);
+    expect(count("Confidential")).toHaveTextContent(/^0\s*\/\s*1$/);
+    expect(count("Preprints")).toHaveTextContent(/^1\s*\/\s*1$/);
+    await user.type(screen.getByLabelText("Search papers"), "no-match");
+    expect(summary.getAllByText("—")).toHaveLength(4);
   });
 
   it("shows the commitment export action without a recommendation counter", async () => {
@@ -380,13 +509,16 @@ describe("PapersPanel", () => {
     const user = userEvent.setup();
 
     expect(screen.queryByText("Export Papers")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Papers summary")).not.toBeInTheDocument();
     expect(screen.queryByText("Ready for rebuttal")).not.toBeInTheDocument();
     expect(screen.queryByText("Missing reviews")).not.toBeInTheDocument();
     expect(screen.queryByLabelText("Recommendation summary")).not.toBeInTheDocument();
 
     await user.type(screen.getByLabelText(/search papers/i), "107");
 
-    await user.click(screen.getByRole("button", { name: /export xlsx/i }));
+    const exportButton = screen.getByRole("button", { name: "Export XLSX" });
+    expect(exportButton.querySelector("svg")).toHaveAttribute("aria-hidden", "true");
+    await user.click(exportButton);
 
     expect(onExport).toHaveBeenCalledTimes(1);
   });
@@ -394,9 +526,16 @@ describe("PapersPanel", () => {
   it("shows withdrawn papers in a separate panel below the active workspace", () => {
     renderPapersPanel(withdrawnPapersFixture);
 
+    const [paper] = withdrawnPapersFixture;
     expect(screen.getByText("Withdrawn Papers")).toBeInTheDocument();
-    expect(screen.getByText("Withdrawn Work on Robust Review Signals")).toBeInTheDocument();
+    expect(screen.getByText(paper.paperTitle)).toHaveAttribute("title", paper.paperTitle);
     expect(screen.getByText("~Area_ChairWithdrawn")).toBeInTheDocument();
-    expect(screen.getByText("ACL ARR 2026 March Withdrawn")).toBeInTheDocument();
+    expect(screen.getByText(paper.status)).toHaveAttribute("title", paper.status);
+    const link = screen.getByRole("link", { name: "Open paper thread #64 on OpenReview" });
+    expect(link).toHaveAttribute("href", paper.forumUrl);
+    expect(link).toHaveAttribute("target", "_blank");
+    expect(link).toHaveAttribute("rel", "noreferrer");
+    expect(link.querySelector("svg")).toBeInTheDocument();
+    expect(link).toHaveTextContent(/^$/);
   });
 });

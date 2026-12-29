@@ -22,7 +22,7 @@ import {
   type SymbolType
 } from "recharts";
 
-import { EmptyStateIcon } from "@/components/empty-state-icon";
+import { EmptyState } from "@/components/empty-state";
 import type { AnalyticsInfo, PaperRecord, VenueStage } from "@/lib/types";
 
 type AnalyticsPanelProps = {
@@ -579,6 +579,9 @@ function AnalyticsPanel({ analytics, papers, venueStage }: AnalyticsPanelProps) 
   );
   const individualOverallScoreData = useMemo(() => buildIndividualOverallScoreData(papers), [papers]);
   const scoreStatistics = useMemo(() => buildScoreStatistics(papers), [papers]);
+  const scoreDistributionSeries = scoreStatistics.filter(({ key }) =>
+    scoreDistributionData.some((point) => point[key] > 0)
+  );
   const hasIndividualOverallScores = individualOverallScoreData.some((point) => point.reviewCount > 0);
   const metaReviewDistributionData = useMemo(
     () => buildMetaReviewDistributionData(analytics.metaReviewDistribution, papers),
@@ -605,11 +608,11 @@ function AnalyticsPanel({ analytics, papers, venueStage }: AnalyticsPanelProps) 
           <div className="chart-surface">
             <h3>Paper type mix</h3>
             {paperTypeData.length === 0 ? (
-              <div className="empty-state inset">
-                <EmptyStateIcon />
-                <h3>No paper records yet.</h3>
-                <p>Paper type percentages will appear after a venue loads active papers.</p>
-              </div>
+              <EmptyState
+                inset
+                title="No paper records yet."
+                description="Paper type percentages will appear after a venue loads active papers."
+              />
             ) : (
               <div className="paper-type-chart-body">
                 <div className="chart-frame">
@@ -656,14 +659,16 @@ function AnalyticsPanel({ analytics, papers, venueStage }: AnalyticsPanelProps) 
           <div className="chart-surface">
             <div className="chart-title-row">
               <h3>Completed reviews per paper</h3>
-              <span className="status-chip withdrawn">0 reviews: {zeroReviewLabel}</span>
+              {reviewCountData.length > 0 ? (
+                <span className="status-chip withdrawn">0 reviews: {zeroReviewLabel}</span>
+              ) : null}
             </div>
             {reviewCountData.length === 0 ? (
-              <div className="empty-state inset">
-                <EmptyStateIcon />
-                <h3>No review records yet.</h3>
-                <p>Review coverage will appear after papers and reviews are loaded.</p>
-              </div>
+              <EmptyState
+                inset
+                title="No review records yet."
+                description="Review coverage will appear after papers and reviews are loaded."
+              />
             ) : (
               <div className="chart-frame">
                 <ResponsiveContainer height="100%" minWidth={0} width="100%">
@@ -712,11 +717,11 @@ function AnalyticsPanel({ analytics, papers, venueStage }: AnalyticsPanelProps) 
             <div className="chart-surface">
               <h3>Recommendation distribution</h3>
               {recommendationData.length === 0 ? (
-                <div className="empty-state inset">
-                  <EmptyStateIcon />
-                  <h3>No SAC recommendations yet.</h3>
-                  <p>Recommendation percentages will appear after SAC posts are available.</p>
-                </div>
+                <EmptyState
+                  inset
+                  title="No SAC recommendations yet."
+                  description="Recommendation percentages will appear after SAC posts are available."
+                />
               ) : (
                 <div className="paper-type-chart-body">
                   <div className="chart-frame">
@@ -768,11 +773,11 @@ function AnalyticsPanel({ analytics, papers, venueStage }: AnalyticsPanelProps) 
             <div className="chart-surface">
               <h3>Presentation form distribution</h3>
               {presentationFormData.length === 0 ? (
-                <div className="empty-state inset">
-                  <EmptyStateIcon />
-                  <h3>No presentation forms yet.</h3>
-                  <p>Presentation-form percentages will appear after SAC posts are available.</p>
-                </div>
+                <EmptyState
+                  inset
+                  title="No presentation forms yet."
+                  description="Presentation-form percentages will appear after SAC posts are available."
+                />
               ) : (
                 <div className="paper-type-chart-body">
                   <div className="chart-frame">
@@ -831,11 +836,11 @@ function AnalyticsPanel({ analytics, papers, venueStage }: AnalyticsPanelProps) 
             <div className="chart-surface recommendation-relationship-surface">
               <h3>Recommendation by meta-review and overall assessment</h3>
               {recommendationScatterSeries.length === 0 ? (
-                <div className="empty-state inset">
-                  <EmptyStateIcon />
-                  <h3>No paired recommendation scores yet.</h3>
-                  <p>Appears after recommendations, meta-reviews, and overall scores are available.</p>
-                </div>
+                <EmptyState
+                  inset
+                  title="No paired recommendation scores yet."
+                  description="Appears after recommendations, meta-reviews, and overall scores are available."
+                />
               ) : (
                 <>
                   <div
@@ -946,119 +951,88 @@ function AnalyticsPanel({ analytics, papers, venueStage }: AnalyticsPanelProps) 
 
           <div className="chart-surface">
             <h3>Overall and reviewer score distributions</h3>
-            <div aria-label="Score series" className="paper-stats-legend score-series-legend">
-              <div className="paper-stats-legend-item">
-                <span
-                  aria-hidden="true"
-                  className="paper-stats-swatch"
-                  style={{ background: SCORE_LINE_COLORS.overallAssessment }}
-                />
-                <span>Overall</span>
-              </div>
-              <div className="paper-stats-legend-item">
-                <span
-                  aria-hidden="true"
-                  className="paper-stats-swatch"
-                  style={{ background: SCORE_LINE_COLORS.excitementScore }}
-                />
-                <span>Excitement</span>
-              </div>
-              <div className="paper-stats-legend-item">
-                <span
-                  aria-hidden="true"
-                  className="paper-stats-swatch"
-                  style={{ background: SCORE_LINE_COLORS.soundnessScore }}
-                />
-                <span>Soundness</span>
-              </div>
-              <div className="paper-stats-legend-item">
-                <span
-                  aria-hidden="true"
-                  className="paper-stats-swatch"
-                  style={{ background: SCORE_LINE_COLORS.reviewerConfidence }}
-                />
-                <span>Confidence</span>
-              </div>
-            </div>
-            <div className="chart-frame">
-              <ResponsiveContainer height="100%" minWidth={0} width="100%">
-                <LineChart data={scoreDistributionData}>
-                  <CartesianGrid stroke="rgba(31, 54, 62, 0.12)" strokeDasharray="3 3" />
-                  <XAxis dataKey="label" tickLine={false} />
-                  <YAxis allowDecimals={false} tickLine={false} />
-                  <Tooltip labelFormatter={formatScoreHistogramTooltipLabel} />
-                  <Line
-                    {...CHART_ANIMATION}
-                    dataKey="overallAssessment"
-                    name="Overall"
-                    stroke={SCORE_LINE_COLORS.overallAssessment}
-                    strokeWidth={2.5}
-                    type="monotone"
-                  />
-                  <Line
-                    {...CHART_ANIMATION}
-                    dataKey="excitementScore"
-                    name="Excitement"
-                    stroke={SCORE_LINE_COLORS.excitementScore}
-                    strokeWidth={2.5}
-                    type="monotone"
-                  />
-                  <Line
-                    {...CHART_ANIMATION}
-                    dataKey="soundnessScore"
-                    name="Soundness"
-                    stroke={SCORE_LINE_COLORS.soundnessScore}
-                    strokeWidth={2.5}
-                    type="monotone"
-                  />
-                  <Line
-                    {...CHART_ANIMATION}
-                    dataKey="reviewerConfidence"
-                    name="Confidence"
-                    stroke={SCORE_LINE_COLORS.reviewerConfidence}
-                    strokeWidth={2.5}
-                    type="monotone"
-                  />
-                </LineChart>
-              </ResponsiveContainer>
-            </div>
+            {scoreDistributionSeries.length === 0 ? (
+              <EmptyState
+                inset
+                title="No reviewer scores yet."
+                description="Score distributions will appear when reviews include ratings."
+              />
+            ) : (
+              <>
+                <div aria-label="Score series" className="paper-stats-legend score-series-legend">
+                  {scoreDistributionSeries.map(({ key, label }) => (
+                    <div className="paper-stats-legend-item" key={key}>
+                      <span
+                        aria-hidden="true"
+                        className="paper-stats-swatch"
+                        style={{ background: SCORE_LINE_COLORS[key] }}
+                      />
+                      <span>{label}</span>
+                    </div>
+                  ))}
+                </div>
+                <div className="chart-frame">
+                  <ResponsiveContainer height="100%" minWidth={0} width="100%">
+                    <LineChart data={scoreDistributionData}>
+                      <CartesianGrid stroke="rgba(31, 54, 62, 0.12)" strokeDasharray="3 3" />
+                      <XAxis dataKey="label" tickLine={false} />
+                      <YAxis allowDecimals={false} tickLine={false} />
+                      <Tooltip labelFormatter={formatScoreHistogramTooltipLabel} />
+                      {scoreDistributionSeries.map(({ key, label }) => (
+                        <Line
+                          {...CHART_ANIMATION}
+                          key={key}
+                          dataKey={key}
+                          name={label}
+                          stroke={SCORE_LINE_COLORS[key]}
+                          strokeWidth={2.5}
+                          type="monotone"
+                        />
+                      ))}
+                    </LineChart>
+                  </ResponsiveContainer>
+                </div>
+              </>
+            )}
           </div>
 
           <div className="chart-surface">
             <h3>Individual overall scores</h3>
-            <div aria-label="Individual overall score series" className="paper-stats-legend score-series-legend">
-              <div className="paper-stats-legend-item">
-                <span aria-hidden="true" className="paper-stats-swatch" style={{ background: REVIEW_BAR_COLOR }} />
-                <span>Reviews</span>
-              </div>
-            </div>
             {hasIndividualOverallScores ? (
-              <div className="chart-frame">
-                <ResponsiveContainer height="100%" minWidth={0} width="100%">
-                  <BarChart data={individualOverallScoreData}>
-                    <CartesianGrid stroke="rgba(31, 54, 62, 0.12)" strokeDasharray="3 3" />
-                    <XAxis dataKey="label" name="Overall score" tickLine={false} />
-                    <YAxis allowDecimals={false} name="Reviews" tickLine={false} />
-                    <Tooltip
-                      formatter={(value) => [Number(value), "Reviews"]}
-                      labelFormatter={(value) => `Score: ${value}`}
-                    />
-                    <Bar
-                      {...CHART_ANIMATION}
-                      dataKey="reviewCount"
-                      fill={REVIEW_BAR_COLOR}
-                      name="Reviews"
-                      radius={[8, 8, 0, 0]}
-                    />
-                  </BarChart>
-                </ResponsiveContainer>
-              </div>
+              <>
+                <div aria-label="Individual overall score series" className="paper-stats-legend score-series-legend">
+                  <div className="paper-stats-legend-item">
+                    <span aria-hidden="true" className="paper-stats-swatch" style={{ background: REVIEW_BAR_COLOR }} />
+                    <span>Reviews</span>
+                  </div>
+                </div>
+                <div className="chart-frame">
+                  <ResponsiveContainer height="100%" minWidth={0} width="100%">
+                    <BarChart data={individualOverallScoreData}>
+                      <CartesianGrid stroke="rgba(31, 54, 62, 0.12)" strokeDasharray="3 3" />
+                      <XAxis dataKey="label" name="Overall score" tickLine={false} />
+                      <YAxis allowDecimals={false} name="Reviews" tickLine={false} />
+                      <Tooltip
+                        formatter={(value) => [Number(value), "Reviews"]}
+                        labelFormatter={(value) => `Score: ${value}`}
+                      />
+                      <Bar
+                        {...CHART_ANIMATION}
+                        dataKey="reviewCount"
+                        fill={REVIEW_BAR_COLOR}
+                        name="Reviews"
+                        radius={[8, 8, 0, 0]}
+                      />
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
+              </>
             ) : (
-              <div className="empty-state inset">
-                <EmptyStateIcon />
-                <h3>No individual overall scores yet.</h3>
-                <p>Reviewer-level overall score counts will appear after completed reviews load.</p>
-              </div>
+              <EmptyState
+                inset
+                title="No individual overall scores yet."
+                description="Reviewer-level overall score counts will appear after completed reviews load."
+              />
             )}
           </div>
 
@@ -1123,22 +1097,22 @@ function AnalyticsPanel({ analytics, papers, venueStage }: AnalyticsPanelProps) 
                 </div>
               </>
             ) : (
-              <div className="empty-state inset">
-                <EmptyStateIcon />
-                <h3>No meta-review scores yet.</h3>
-                <p>Appears after ACs submit meta-reviews.</p>
-              </div>
+              <EmptyState
+                inset
+                title="No meta-review scores yet."
+                description="Appears after ACs submit meta-reviews."
+              />
             )}
           </div>
 
           <div className="chart-surface">
             <h3>Meta-review score vs overall assessment</h3>
             {analytics.pairedScatter.length === 0 ? (
-              <div className="empty-state inset">
-                <EmptyStateIcon />
-                <h3>Not enough paired data yet.</h3>
-                <p>Appears after both reviewer averages and meta-reviews exist.</p>
-              </div>
+              <EmptyState
+                inset
+                title="Not enough paired data yet."
+                description="Appears after both reviewer averages and meta-reviews exist."
+              />
             ) : (
               <>
                 <div aria-label="Paired score series" className="paper-stats-legend score-series-legend">

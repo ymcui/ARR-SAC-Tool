@@ -1,10 +1,12 @@
 "use client";
 
+import { BellAlertIcon, ClockIcon, DocumentCheckIcon, ExclamationTriangleIcon } from "@heroicons/react/24/outline";
 import { Fragment, memo, useDeferredValue, useEffect, useMemo, useState } from "react";
 
-import { EmptyStateIcon } from "@/components/empty-state-icon";
+import { EmptyState } from "@/components/empty-state";
+import { SummaryPanel, type SummaryMetric } from "@/components/summary-panel";
 import { TableBooleanIcon } from "@/components/table-boolean-icon";
-import { ThreadContent } from "@/components/thread-content";
+import { ThreadContent, ThreadMeta } from "@/components/thread-content";
 import { formatCountPair, formatScoreSummary, joinClasses } from "@/lib/format";
 import type { AlertGroup, AlertRecord, AreaChairRecord, PaperRecord } from "@/lib/types";
 
@@ -78,21 +80,26 @@ function filterNodes(nodes: AlertRecord[], filters: AlertFilters): AlertRecord[]
   });
 }
 
+function AlertCountCell({ count, kind }: { count: number; kind: "emergency" | "delay" }) {
+  return (
+    <td aria-label={count === 0 ? "0" : undefined}>
+      {count === 0 ? (
+        <span aria-hidden="true" className="alert-count-empty">—</span>
+      ) : (
+        <span className={`alert-count-badge ${kind}`}>{count}</span>
+      )}
+    </td>
+  );
+}
+
 function AlertThread({ alert, depth = 0 }: { alert: AlertRecord; depth?: number }) {
   return (
     <article className="thread-node alert-thread-node" style={{ marginLeft: `${depth * 20}px` }}>
-      <div className="thread-meta">
-        <div>
-          <span className={`thread-type ${alertTypeClassName(alert.type)}`}>{alert.type}</span>
-          <span className="thread-role">{alert.role}</span>
-          {alert.signerLabel ? <span className="thread-role">{alert.signerLabel}</span> : null}
-        </div>
-        <span className="subtle-text">{alert.date || "Undated"}</span>
-      </div>
-
-      <a className="thread-link" href={alert.link} rel="noreferrer" target="_blank">
-        View on OpenReview
-      </a>
+      <ThreadMeta date={alert.date} link={alert.link}>
+        <span className={`thread-type ${alertTypeClassName(alert.type)}`}>{alert.type}</span>
+        <span className="thread-role">{alert.role}</span>
+        {alert.signerLabel ? <span className="thread-role">{alert.signerLabel}</span> : null}
+      </ThreadMeta>
 
       <ThreadContent content={alert.content} />
 
@@ -254,24 +261,36 @@ export const AlertsPanel = memo(function AlertsPanel({ alerts, areaChairs, paper
       setTypeFilter("all");
     }
   }, [typeFilter, types]);
-  const { readyAlertPapers, totalAlertPapers, totalDelayCount, totalEmergencyCount } = useMemo(
-    () => ({
-      readyAlertPapers: alerts.reduce((total, group) => {
-        const paper = paperById.get(group.paperId);
-        return total + (paper?.readyForRebuttal ? 1 : 0);
-      }, 0),
-      totalAlertPapers: alerts.length,
-      totalDelayCount: alerts.reduce(
-        (total, group) => total + countAlertType(group.items, "Delay Notification"),
-        0
-      ),
-      totalEmergencyCount: alerts.reduce(
-        (total, group) => total + countAlertType(group.items, "Emergency Declaration"),
-        0
-      )
-    }),
-    [alerts, paperById]
-  );
+  const totalEmergencyCount = alertTypeCounts.get("Emergency Declaration") ?? 0;
+  const totalDelayCount = alertTypeCounts.get("Delay Notification") ?? 0;
+  const metrics = useMemo<SummaryMetric[]>(() => {
+    function affectedPapers(type: string) {
+      const count = alerts.filter((group) => countAlertType(group.items, type) > 0).length;
+      return count ? `across ${count} ${count === 1 ? "paper" : "papers"}` : undefined;
+    }
+
+    return [
+      {
+        label: "Ready", icon: <DocumentCheckIcon />, tone: "blue",
+        value: alerts.filter((group) => paperById.get(group.paperId)?.readyForRebuttal).length,
+        total: alerts.length,
+        help: "Papers with alerts that have at least 3 submitted reviews. These cards include all alerts, even when the table is filtered."
+      },
+      {
+        label: "Emergency", icon: <ExclamationTriangleIcon />, tone: "rose",
+        value: totalEmergencyCount, detail: affectedPapers("Emergency Declaration")
+      },
+      {
+        label: "Delay", icon: <ClockIcon />, tone: "teal",
+        value: totalDelayCount, detail: affectedPapers("Delay Notification")
+      },
+      {
+        label: "Papers with alerts", icon: <BellAlertIcon />, tone: "violet",
+        value: alerts.length, total: papers.length,
+        help: "Papers with at least one emergency declaration or delay notification, counted once per paper."
+      }
+    ];
+  }, [alerts, paperById, papers.length, totalEmergencyCount, totalDelayCount]);
   const activeSortColumn = ALERT_SORT_DEFINITIONS.some((definition) => definition.column === sortColumn)
     ? sortColumn
     : "paperNumber";
@@ -381,7 +400,7 @@ export const AlertsPanel = memo(function AlertsPanel({ alerts, areaChairs, paper
   }
 
   return (
-    <section className="panel">
+    <SummaryPanel summaryLabel="Alerts summary" metrics={metrics}>
       <div className="section-header comments-panel-header">
         <div>
           <p className="eyebrow">Review chasing</p>
@@ -392,32 +411,7 @@ export const AlertsPanel = memo(function AlertsPanel({ alerts, areaChairs, paper
             </span>
           </div>
         </div>
-        <div className="comments-header-controls alerts-header-controls">
-          <div className="papers-summary-pills" aria-label="Alerts summary">
-            <div className="papers-summary-pill">
-              <span className="papers-summary-pill-label">Ready</span>
-              <span className="papers-summary-pill-value">{`${readyAlertPapers}/${totalAlertPapers}`}</span>
-            </div>
-            <div className="papers-summary-pill">
-              <span className="papers-summary-pill-label">Emergency</span>
-              <span className="papers-summary-pill-value">{totalEmergencyCount}</span>
-            </div>
-            <div className="papers-summary-pill">
-              <span className="papers-summary-pill-label">Delay</span>
-              <span className="papers-summary-pill-value">{totalDelayCount}</span>
-            </div>
-          </div>
-
-          <label className="field compact comments-search-field">
-            <span className="sr-only">Search</span>
-            <input
-              aria-label="Search alerts"
-              onChange={(event) => setSearch(event.target.value)}
-              placeholder="Paper, AC, type, signer, or content"
-              value={search}
-            />
-          </label>
-
+        <div className="comments-header-controls">
           <label className="field compact comments-type-field">
             <span className="sr-only">Type</span>
             <select onChange={(event) => setTypeFilter(event.target.value)} value={typeFilter}>
@@ -429,23 +423,31 @@ export const AlertsPanel = memo(function AlertsPanel({ alerts, areaChairs, paper
               ))}
             </select>
           </label>
+
+          <label className="field compact comments-search-field">
+            <span className="sr-only">Search</span>
+            <input
+              aria-label="Search alerts"
+              onChange={(event) => setSearch(event.target.value)}
+              placeholder="Paper, AC, type, signer, or content"
+              value={search}
+            />
+          </label>
         </div>
       </div>
 
       {isEmptyDataset ? (
-        <div className="empty-state">
-          <EmptyStateIcon />
-          <h3>No review alerts need attention.</h3>
-          <p>Delay notifications and emergency declarations will appear here when they are posted.</p>
-        </div>
+        <EmptyState
+          title="No review alerts need attention."
+          description="Delay notifications and emergency declarations will appear here when they are posted."
+        />
       ) : null}
 
       {!isEmptyDataset && filteredGroups.length === 0 ? (
-        <div className="empty-state">
-          <EmptyStateIcon />
-          <h3>No alerts match the current filters.</h3>
-          <p>Try a broader search term or switch back to all alert types.</p>
-        </div>
+        <EmptyState
+          title="No alerts match the current filters."
+          description="Try a broader search term or switch back to all alert types."
+        />
       ) : null}
 
       {!isEmptyDataset && filteredGroups.length > 0 ? (
@@ -532,12 +534,8 @@ export const AlertsPanel = memo(function AlertsPanel({ alerts, areaChairs, paper
                       <td>
                         <TableBooleanIcon label="Ready" value={paper?.readyForRebuttal ?? false} />
                       </td>
-                      <td>
-                        <span className="alert-count-badge emergency">{group.emergencyCount}</span>
-                      </td>
-                      <td>
-                        <span className="alert-count-badge delay">{group.delayCount}</span>
-                      </td>
+                      <AlertCountCell count={group.emergencyCount} kind="emergency" />
+                      <AlertCountCell count={group.delayCount} kind="delay" />
                       <td>{overallScore}</td>
                     </tr>
 
@@ -575,6 +573,6 @@ export const AlertsPanel = memo(function AlertsPanel({ alerts, areaChairs, paper
           </table>
         </div>
       ) : null}
-    </section>
+    </SummaryPanel>
   );
 });

@@ -1,9 +1,17 @@
 "use client";
 
+import {
+  ArrowTopRightOnSquareIcon,
+  ChatBubbleLeftRightIcon,
+  FlagIcon,
+  LockClosedIcon,
+  MegaphoneIcon
+} from "@heroicons/react/24/outline";
 import { memo, useDeferredValue, useEffect, useMemo, useState } from "react";
 
-import { EmptyStateIcon } from "@/components/empty-state-icon";
-import { ThreadContent } from "@/components/thread-content";
+import { EmptyState } from "@/components/empty-state";
+import { SummaryPanel, type SummaryMetric } from "@/components/summary-panel";
+import { ThreadContent, ThreadMeta } from "@/components/thread-content";
 import { formatScoreSummary } from "@/lib/format";
 import type { CommentGroup, CommentRecord, PaperRecord } from "@/lib/types";
 
@@ -51,17 +59,10 @@ function filterNodes(nodes: CommentRecord[], filters: CommentFilters): CommentRe
 function CommentThread({ comment, depth = 0 }: { comment: CommentRecord; depth?: number }) {
   return (
     <article className="thread-node" style={{ marginLeft: `${depth * 20}px` }}>
-      <div className="thread-meta">
-        <div>
-          <span className={`thread-type ${commentTypeClassName(comment.type)}`}>{comment.type}</span>
-          <span className="thread-role">{comment.role}</span>
-        </div>
-        <span className="subtle-text">{comment.date || "Undated"}</span>
-      </div>
-
-      <a className="thread-link" href={comment.link} rel="noreferrer" target="_blank">
-        View on OpenReview
-      </a>
+      <ThreadMeta date={comment.date} link={comment.link}>
+        <span className={`thread-type ${commentTypeClassName(comment.type)}`}>{comment.type}</span>
+        <span className="thread-role">{comment.role}</span>
+      </ThreadMeta>
 
       <ThreadContent content={comment.content} />
 
@@ -158,8 +159,28 @@ export const CommentsPanel = memo(function CommentsPanel({ comments, papers = []
   );
 
   const isEmptyDataset = comments.length === 0;
-  const resolvedTotalComments =
-    totalComments ?? comments.reduce((total, group) => total + countComments(group.items), 0);
+  const resolvedTotalComments = totalComments ?? availableCommentCount;
+  const metrics: SummaryMetric[] = [
+    {
+      label: "Papers with posts", icon: <ChatBubbleLeftRightIcon />, tone: "blue",
+      value: comments.length, total: comments.length <= papers.length ? papers.length : undefined,
+      help: "Assigned papers with at least one post. The other cards count posts and replies. All four totals stay the same when you filter the list."
+    },
+    {
+      label: "Review issues", icon: <FlagIcon />, tone: "amber",
+      value: commentTypeCounts.get("Review Issue") ?? 0, total: availableCommentCount
+    },
+    {
+      label: "Confidential", icon: <LockClosedIcon />, tone: "teal",
+      value: (commentTypeCounts.get("Author-Editor Confidential") ?? 0) + (commentTypeCounts.get("Confidential Comment") ?? 0),
+      total: availableCommentCount,
+      help: "Includes both Author-Editor Confidential and Confidential Comment posts."
+    },
+    {
+      label: "Program chairs", icon: <MegaphoneIcon />, tone: "violet",
+      value: commentTypeCounts.get("Program Chairs") ?? 0, total: availableCommentCount
+    }
+  ];
 
   function togglePaperThread(paperId: string) {
     setExpandedPaperIds((currentIds) => {
@@ -176,7 +197,7 @@ export const CommentsPanel = memo(function CommentsPanel({ comments, papers = []
   }
 
   return (
-    <section className="panel">
+    <SummaryPanel summaryLabel="Comments summary" metrics={metrics}>
       <div className="section-header comments-panel-header">
         <div>
           <p className="eyebrow">Exception handling</p>
@@ -188,16 +209,6 @@ export const CommentsPanel = memo(function CommentsPanel({ comments, papers = []
           </div>
         </div>
         <div className="comments-header-controls">
-          <label className="field compact comments-search-field">
-            <span className="sr-only">Search</span>
-            <input
-              aria-label="Search comments"
-              onChange={(event) => setSearch(event.target.value)}
-              placeholder="Paper number, type, or content"
-              value={search}
-            />
-          </label>
-
           <label className="field compact comments-type-field">
             <span className="sr-only">Type</span>
             <select onChange={(event) => setTypeFilter(event.target.value)} value={typeFilter}>
@@ -209,23 +220,31 @@ export const CommentsPanel = memo(function CommentsPanel({ comments, papers = []
               ))}
             </select>
           </label>
+
+          <label className="field compact comments-search-field">
+            <span className="sr-only">Search</span>
+            <input
+              aria-label="Search comments"
+              onChange={(event) => setSearch(event.target.value)}
+              placeholder="Paper number, type, or content"
+              value={search}
+            />
+          </label>
         </div>
       </div>
 
       {isEmptyDataset ? (
-        <div className="empty-state">
-          <EmptyStateIcon />
-          <h3>No comments need attention.</h3>
-          <p>Program Chair comments, confidential comments, and issue reports will appear here when they are available.</p>
-        </div>
+        <EmptyState
+          title="No comments need attention."
+          description="Program Chair comments, confidential comments, and issue reports will appear here when they are available."
+        />
       ) : null}
 
       {!isEmptyDataset && filteredGroups.length === 0 ? (
-        <div className="empty-state">
-          <EmptyStateIcon />
-          <h3>No comments match the current filters.</h3>
-          <p>Try a broader search term or switch back to all comment types.</p>
-        </div>
+        <EmptyState
+          title="No comments match the current filters."
+          description="Try a broader search term or switch back to all comment types."
+        />
       ) : null}
 
       <div className="comment-groups">
@@ -234,13 +253,7 @@ export const CommentsPanel = memo(function CommentsPanel({ comments, papers = []
 
           return (
             <section className="paper-thread" key={group.paperId}>
-              <button
-                aria-label={`Paper ${group.paperNumber} ${group.displayTitle} ${formatPostCount(group.postCount)}`}
-                aria-expanded={expanded}
-                className="paper-thread-header paper-thread-toggle"
-                onClick={() => togglePaperThread(group.paperId)}
-                type="button"
-              >
+              <div className="paper-thread-header">
                 <div>
                   <p className="eyebrow paper-thread-eyebrow">
                     <span>Paper {group.paperNumber}</span>
@@ -258,24 +271,36 @@ export const CommentsPanel = memo(function CommentsPanel({ comments, papers = []
                       ))}
                     </span>
                   </p>
-                  <h3 className="paper-thread-title">{group.displayTitle}</h3>
+                  <h3 className="paper-thread-title">
+                    <button
+                      aria-label={`Paper ${group.paperNumber} ${group.displayTitle} ${formatPostCount(group.postCount)}`}
+                      aria-expanded={expanded}
+                      className="paper-thread-toggle"
+                      onClick={() => togglePaperThread(group.paperId)}
+                      type="button"
+                    >
+                      {group.displayTitle}
+                    </button>
+                  </h3>
                 </div>
                 <span className="paper-thread-summary">
+                  {expanded ? (
+                    <a className="paper-thread-forum-link" href={group.forumUrl} rel="noreferrer" target="_blank">
+                      Open forum
+                      <ArrowTopRightOnSquareIcon aria-hidden="true" />
+                    </a>
+                  ) : null}
                   <span>{formatPostCount(group.postCount)}</span>
                   <span aria-hidden="true" className="paper-thread-caret">
                     {expanded ? "↑" : "↓"}
                   </span>
                 </span>
-              </button>
+              </div>
 
               {expanded ? (
                 <div className="collapsible-shell">
                   <div className="collapsible-inner">
                     <div className="paper-thread-body">
-                      <a className="thread-link paper-thread-forum-link" href={group.forumUrl} rel="noreferrer" target="_blank">
-                        Open forum
-                      </a>
-
                       <div className="thread-list">
                         {group.items.map((item) => (
                           <CommentThread comment={item} key={item.noteId} />
@@ -289,6 +314,6 @@ export const CommentsPanel = memo(function CommentsPanel({ comments, papers = []
           );
         })}
       </div>
-    </section>
+    </SummaryPanel>
   );
 });

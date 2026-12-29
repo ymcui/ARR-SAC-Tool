@@ -1,5 +1,5 @@
 import { createElement } from "react";
-import { render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { vi } from "vitest";
 
@@ -122,22 +122,53 @@ const papersFixture: PaperRecord[] = [
   }
 ];
 
+function acMetricValue(label: string) {
+  const summary = screen.getByLabelText("AC dashboard summary");
+  const card = within(summary).getByText(label).closest<HTMLElement>(".paper-metric")!;
+  return within(card).getByRole("definition");
+}
+
 describe("ACDashboardPanel", () => {
   beforeEach(() => {
     mockClipboard();
+  });
+
+  it("shows the empty state instead of table headers when there are no area chairs", () => {
+    render(<ACDashboardPanel areaChairs={[]} papers={[]} />);
+
+    expect(screen.getByRole("heading", { name: "No area chairs to display." })).toBeVisible();
+    expect(screen.queryByRole("table")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("0 area chairs")).toBeVisible();
+    expect(acMetricValue("Missing meta-reviews")).toHaveTextContent(/^0$/);
+    expect(acMetricValue("Ready for rebuttal")).toHaveTextContent(/0\s*\/\s*0/);
+    expect(within(screen.getByLabelText("AC dashboard summary")).getAllByText("—")).toHaveLength(3);
+    expect(screen.getByRole("button", { name: /copy emails for all/i })).toBeDisabled();
+  });
+
+  it("counts fully ready AC groups for progress and individual papers for missing meta-reviews", () => {
+    const chairs = [
+      { ...areaChairsFixture[0], metaReviewsDone: 1, allMetaReviewsReady: false },
+      { ...areaChairsFixture[1], metaReviewsDone: 0, acChecklistDone: 2 }
+    ];
+    render(<ACDashboardPanel areaChairs={chairs} papers={papersFixture} />);
+
+    expect(acMetricValue("Ready for rebuttal")).toHaveTextContent(/1\s*\/\s*2/);
+    expect(acMetricValue("Missing meta-reviews")).toHaveTextContent(/^3(?!\d)/);
+    expect(acMetricValue("AC checklists")).toHaveTextContent(/2\s*\/\s*2/);
+    expect(acMetricValue("Meta-reviews")).toHaveTextContent(/0\s*\/\s*2/);
   });
 
   it("uses icon status markers for boolean table values", () => {
     render(createElement(ACDashboardPanel, { areaChairs: areaChairsFixture, papers: papersFixture }));
 
     const table = screen.getByRole("table");
-    const summary = screen.getByLabelText("AC dashboard summary");
 
     expect(screen.getByLabelText(`${areaChairsFixture.length} area chairs`)).toHaveTextContent(
       String(areaChairsFixture.length)
     );
-    expect(within(summary).getByText("Missing meta-reviews")).toBeInTheDocument();
-    expect(within(summary).getByText("1")).toBeInTheDocument();
+    expect(acMetricValue("Missing meta-reviews")).toHaveTextContent(/^1(?!\d)/);
+    expect(acMetricValue("AC checklists")).toHaveTextContent(/1\s*\/\s*2/);
+    expect(acMetricValue("Meta-reviews")).toHaveTextContent(/1\s*\/\s*2/);
     expect(within(table).getAllByRole("img")).toHaveLength(4);
     expect(within(table).getByRole("img", { name: "All papers ready: Yes" })).toBeInTheDocument();
     expect(within(table).getByRole("img", { name: "All papers ready: No" })).toBeInTheDocument();
@@ -153,12 +184,50 @@ describe("ACDashboardPanel", () => {
     mockClipboard();
 
     const copyAllButton = screen.getByRole("button", { name: /copy emails for all 2 meta-reviewers/i });
+    expect(screen.getByLabelText("AC dashboard summary")).not.toContainElement(copyAllButton);
     await user.click(copyAllButton);
 
     expect(writeTextMock).toHaveBeenCalledWith(
       "Ready Chair <ready@example.com>; Pending Chair <pending@example.com>"
     );
     expect(copyAllButton).toHaveTextContent("Copied 2 emails");
+  });
+
+  it("switches only the successful copy button's icon and resets after the latest copy", async () => {
+    vi.useFakeTimers();
+    try {
+      render(<ACDashboardPanel areaChairs={areaChairsFixture} papers={papersFixture} />);
+      fireEvent.click(screen.getByText("~Area_ChairPending"));
+      const all = screen.getByRole("button", { name: /copy emails for all/i });
+      const single = screen.getByRole("button", { name: /copy email for pending chair/i });
+      const icon = (button: HTMLElement) => button.querySelector("svg path")?.getAttribute("d");
+      const copyIcon = icon(all);
+      expect(copyIcon).toBeTruthy();
+      expect(icon(single)).toBe(copyIcon);
+
+      let finishCopy!: () => void;
+      writeTextMock.mockReturnValueOnce(new Promise<void>((resolve) => { finishCopy = resolve; }));
+      fireEvent.click(all);
+      expect(icon(all)).toBe(copyIcon);
+      await act(async () => finishCopy());
+      const successIcon = icon(all);
+      expect(successIcon).toBeTruthy();
+      expect(successIcon).not.toBe(copyIcon);
+      expect(icon(single)).toBe(copyIcon);
+
+      await act(async () => { fireEvent.click(single); });
+      expect(icon(all)).toBe(copyIcon);
+      expect(icon(single)).toBe(successIcon);
+      act(() => { vi.advanceTimersByTime(2000); });
+      await act(async () => { fireEvent.click(single); });
+      act(() => { vi.advanceTimersByTime(2200); });
+      expect(icon(single)).toBe(successIcon);
+      act(() => { vi.advanceTimersByTime(2000); });
+      expect(icon(single)).toBe(copyIcon);
+      expect(single).toHaveTextContent("Copy email");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("sorts review count pairs by completed reviews before expected reviews", async () => {
@@ -196,6 +265,20 @@ describe("ACDashboardPanel", () => {
 
     expect(screen.getByRole("columnheader", { name: /^Reviews$/i })).toHaveAttribute("aria-sort", "ascending");
     expect(areaChairOrder()).toEqual(["~Sort_TwoOfThree", "~Sort_TwoOfFive", "~Sort_ThreeOfFour"]);
+  });
+
+  it("keeps full assigned paper titles available on hover, including the paper number fallback", async () => {
+    const title = "Learning from Long Documents ".repeat(6).trim();
+    const papers = [
+      { ...papersFixture[1], paperTitle: title },
+      { ...papersFixture[2], paperTitle: " " }
+    ];
+    render(<ACDashboardPanel areaChairs={areaChairsFixture} papers={papers} />);
+    const user = userEvent.setup();
+    await user.click(screen.getByText("~Area_ChairPending"));
+
+    expect(screen.getByRole("cell", { name: title })).toHaveAttribute("title", title);
+    expect(screen.getByRole("cell", { name: "Paper 202" })).toHaveAttribute("title", "Paper 202");
   });
 
   it("reveals assigned papers and their stats when clicking a table row", async () => {
