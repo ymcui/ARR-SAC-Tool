@@ -2,8 +2,8 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
-from app.schemas import DashboardLoadProgress, ViewerInfo
-from app.session_store import SessionStore
+from arr_sac_tool.schemas import DashboardLoadProgress, ViewerInfo
+from arr_sac_tool.session_store import SessionStore
 
 
 class FakeClock:

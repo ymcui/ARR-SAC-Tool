@@ -1,8 +1,5 @@
-"use client";
-
 import { DocumentTextIcon } from "@heroicons/react/24/outline";
-import dynamic from "next/dynamic";
-import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
+import { type ComponentProps, useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { AlertsPanel } from "@/components/alerts-panel";
 import { ACDashboardPanel } from "@/components/ac-dashboard-panel";
@@ -19,9 +16,59 @@ import { paperExportFilename } from "@/lib/format";
 import type { DashboardLoadProgress, DashboardResponse, SessionVenues, TabKey, VenueOption, ViewerInfo } from "@/lib/types";
 import { GITHUB_REPOSITORY_URL, LOCAL_APP_VERSION } from "@/lib/version";
 
-const AnalyticsPanel = dynamic(() => import("@/components/analytics-panel"), {
-  ssr: false,
-  loading: () => (
+type AnalyticsComponent = typeof import("@/components/analytics-panel").default;
+let cachedAnalytics: AnalyticsComponent | null = null;
+
+// Browsers can remember a failed module fetch for the lifetime of the page.
+// Only an explicit retry needs the emitted filename and a fresh module URL.
+async function loadAnalytics(retry: boolean): Promise<{ default: AnalyticsComponent }> {
+  if (!retry) return import("@/components/analytics-panel");
+  const source = "src/components/analytics-panel.tsx";
+  let file = source;
+  if (import.meta.env.PROD) {
+    const timed = await fetchWithTimeout("/manifest.json", {}, RESPONSE_BODY_TIMEOUT_MS);
+    const manifest = await parseJson<Record<string, { file: string }>>(timed);
+    file = manifest[source]?.file;
+    if (!/^assets\/analytics-panel-[\w-]+\.js$/.test(file)) throw new Error("Missing analytics module.");
+  }
+  return import(/* @vite-ignore */ `/${file}?retry=${createLoadId()}`);
+}
+
+// Keep charts out of the initial bundle and show them as soon as the import resolves,
+// without waiting for a Suspense fallback to finish its minimum display time.
+function AnalyticsPanel(props: ComponentProps<AnalyticsComponent>) {
+  const [Panel, setPanel] = useState(() => cachedAnalytics);
+  const [failed, setFailed] = useState(false);
+  const retry = useRef(false);
+
+  useEffect(() => {
+    if (Panel || failed) return;
+    let active = true;
+    loadAnalytics(retry.current).then(
+      ({ default: Charts }) => {
+        cachedAnalytics = Charts;
+        if (active) setPanel(() => Charts);
+      },
+      () => {
+        if (active) {
+          retry.current = true;
+          setFailed(true);
+        }
+      }
+    );
+    return () => { active = false; };
+  }, [Panel, failed]);
+
+  if (Panel) return <Panel {...props} />;
+  if (failed) {
+    return (
+      <section className="panel">
+        <p role="alert">Could not load analytics.</p>
+        <button className="secondary-button" onClick={() => setFailed(false)} type="button">Retry</button>
+      </section>
+    );
+  }
+  return (
     <section className="panel">
       <EmptyState
         inset
@@ -29,8 +76,8 @@ const AnalyticsPanel = dynamic(() => import("@/components/analytics-panel"), {
         description="Charts will appear in a moment."
       />
     </section>
-  )
-});
+  );
+}
 
 const VIEWER_STORAGE_KEY = "arr-sac-dashboard.viewer";
 const VENUE_STORAGE_KEY = "arr-sac-dashboard.venue";
@@ -48,11 +95,7 @@ const LOGIN_REQUEST_TIMEOUT_MS = 195000;
 const SESSION_REQUEST_TIMEOUT_MS = 30000;
 const EXPORT_REQUEST_TIMEOUT_MS = 60000;
 const DASHBOARD_RECOVERY_GUIDANCE =
-  "Try Load / Refresh again. If it fails again, refresh this page and sign in again if prompted. If the app is running locally, make sure npm run dev is still running.";
-const DEFAULT_LOCAL_API_PORT = "8001";
-const DEFAULT_LOCAL_WEB_PORT = "8000";
-const BUILD_API_ORIGIN = process.env.NEXT_PUBLIC_ARR_SAC_API_ORIGIN?.replace(/\/$/, "");
-const LOCAL_HOSTNAMES = new Set(["127.0.0.1", "localhost"]);
+  "Try Load / Refresh again. If it fails again, refresh this page and sign in again if prompted. If the app is running locally, make sure ARR SAC Tool is still running.";
 
 const TABS: Array<{ key: TabKey; label: string }> = [
   { key: "papers", label: "Papers" },
@@ -179,7 +222,13 @@ async function fetchWithTimeout(
     requestController.abort();
   }, timeoutMs);
   try {
-    const response = await fetch(input, { ...init, signal: requestController.signal });
+    const response = await fetch(input, {
+      ...init,
+      mode: "same-origin",
+      credentials: "include",
+      cache: "no-store",
+      signal: requestController.signal
+    });
     return {
       response,
       controller: requestController,
@@ -202,47 +251,6 @@ class SessionExpiredError extends Error {
     super("Your OpenReview session expired. Sign in again to continue.");
     this.name = "SessionExpiredError";
   }
-}
-
-function normalizeLocalApiOrigin(origin: string, browserHostname: string): string | null {
-  try {
-    const url = new URL(origin);
-    if (url.protocol !== "http:" && url.protocol !== "https:") {
-      return null;
-    }
-
-    if (
-      url.hostname === "0.0.0.0" ||
-      (LOCAL_HOSTNAMES.has(url.hostname) && LOCAL_HOSTNAMES.has(browserHostname))
-    ) {
-      url.hostname = browserHostname;
-    }
-
-    return url.origin;
-  } catch {
-    return null;
-  }
-}
-
-function localApiOrigin(configuredApiOrigin?: string): string | null {
-  if (typeof window === "undefined" || !LOCAL_HOSTNAMES.has(window.location.hostname)) {
-    return null;
-  }
-
-  if (configuredApiOrigin) {
-    return normalizeLocalApiOrigin(configuredApiOrigin.replace(/\/$/, ""), window.location.hostname);
-  }
-
-  if (window.location.port === DEFAULT_LOCAL_WEB_PORT) {
-    return `${window.location.protocol}//${window.location.hostname}:${DEFAULT_LOCAL_API_PORT}`;
-  }
-
-  return null;
-}
-
-function apiUrl(path: string, configuredApiOrigin?: string): string {
-  const origin = localApiOrigin(configuredApiOrigin ?? BUILD_API_ORIGIN);
-  return origin ? `${origin}${path}` : path;
 }
 
 function sleep(ms: number): Promise<void> {
@@ -274,7 +282,7 @@ function formatDashboardErrorMessage(message: string): string {
     normalizedMessage.includes("failed to fetch") ||
     normalizedMessage.includes("load failed") ||
     normalizedMessage.includes("networkerror") ||
-    normalizedMessage.includes("could not reach the local api proxy")
+    normalizedMessage.includes("could not reach the dashboard service")
   ) {
     return `The dashboard connection was interrupted before data could be loaded. ${DASHBOARD_RECOVERY_GUIDANCE}`;
   }
@@ -388,10 +396,10 @@ function saveSession(viewer: ViewerInfo | null, workspace?: SavedWorkspace) {
   }
 }
 
-async function fetchVenues(configuredApiOrigin: string | undefined, controller: AbortController) {
+async function fetchVenues(controller: AbortController) {
   const timed = await fetchWithTimeout(
-    apiUrl("/api/session/venues", configuredApiOrigin),
-    { credentials: "include", cache: "no-store" },
+    "/api/session/venues",
+    {},
     SESSION_REQUEST_TIMEOUT_MS,
     "Venue lookup timed out. Try again or enter a venue ID.",
     controller
@@ -410,7 +418,7 @@ async function fetchVenues(configuredApiOrigin: string | undefined, controller: 
   return result;
 }
 
-export function DashboardShell({ configuredApiOrigin }: { configuredApiOrigin?: string } = {}) {
+export function DashboardShell() {
   const [viewer, setViewer] = useState<ViewerInfo | null>(null);
   const [dashboard, setDashboard] = useState<DashboardResponse | null>(null);
   const [venueId, setVenueId] = useState("");
@@ -477,7 +485,17 @@ export function DashboardShell({ configuredApiOrigin }: { configuredApiOrigin?: 
     [stopProgressPolling]
   );
 
+  function discardRejectedWorkspace(id: string) {
+    // Keep a different, previously loaded venue intact if a switch failed.
+    if (dashboard?.venue.venueId.trim() !== id && pendingWorkspace?.venueId !== id) return;
+    saveSession(viewer);
+    setDashboard(null);
+    setActiveTab("papers");
+    setExportError(null);
+  }
+
   function applyPolledProgress(next: DashboardLoadProgress) {
+    if (next.phase === "rejected") discardRejectedWorkspace(next.venueId);
     setLoadProgress((previous) =>
       previous &&
       previous.venueId === next.venueId &&
@@ -499,8 +517,8 @@ export function DashboardShell({ configuredApiOrigin }: { configuredApiOrigin?: 
     requestController?: AbortController
   ): Promise<DashboardLoadProgress | null> {
     const timedResponse = await fetchWithTimeout(
-      apiUrl(`/api/dashboard/progress?venueId=${encodeURIComponent(nextVenueId)}`, configuredApiOrigin),
-      { credentials: "include" },
+      `/api/dashboard/progress?venueId=${encodeURIComponent(nextVenueId)}`,
+      {},
       timeoutMs,
       "The dashboard progress request timed out.",
       requestController
@@ -626,19 +644,19 @@ export function DashboardShell({ configuredApiOrigin }: { configuredApiOrigin?: 
 
   async function requestCachedDashboard(
     trimmedVenueId: string,
-    loadId?: string,
+    loadId: string,
     timeoutMs = CACHED_DASHBOARD_REQUEST_TIMEOUT_MS
   ): Promise<DashboardResponse | null> {
-    const loadIdQuery = loadId ? `&loadId=${encodeURIComponent(loadId)}` : "";
     const timedResponse = await fetchWithTimeout(
-      apiUrl(
-        `/api/dashboard?venueId=${encodeURIComponent(trimmedVenueId)}&refresh=0${loadIdQuery}`,
-        configuredApiOrigin
-      ),
-      { credentials: "include" },
+      `/api/dashboard?venueId=${encodeURIComponent(trimmedVenueId)}&refresh=0&loadId=${encodeURIComponent(loadId)}`,
+      {},
       timeoutMs,
       "The refreshed venue cache did not respond in time."
     );
+    if (activeLoadId.current !== loadId) {
+      discardTimedResponse(timedResponse);
+      return null;
+    }
     const { response } = timedResponse;
 
     if (response.status === 401) {
@@ -648,6 +666,7 @@ export function DashboardShell({ configuredApiOrigin }: { configuredApiOrigin?: 
     }
 
     if (!response.ok) {
+      if (response.status === 400 || response.status === 403) discardRejectedWorkspace(trimmedVenueId);
       throw await responseError(timedResponse, "Could not load the refreshed venue cache.");
     }
 
@@ -701,9 +720,7 @@ export function DashboardShell({ configuredApiOrigin }: { configuredApiOrigin?: 
     }
 
     if (!sawCurrentProgress) {
-      throw new Error(
-        "The dashboard request could not reach the local API proxy. Make sure the dev server is still running, then try again."
-      );
+      throw new Error("Could not reach the dashboard service.");
     }
 
     const deadline = Date.now() + DASHBOARD_RECOVERY_TIMEOUT_MS;
@@ -781,11 +798,8 @@ export function DashboardShell({ configuredApiOrigin }: { configuredApiOrigin?: 
 
     try {
       const timedResponse = await fetchWithTimeout(
-        apiUrl(
-          `/api/dashboard?venueId=${encodeURIComponent(trimmedVenueId)}&refresh=${refresh ? "1" : "0"}&loadId=${encodeURIComponent(loadId)}`,
-          configuredApiOrigin
-        ),
-        { credentials: "include" },
+        `/api/dashboard?venueId=${encodeURIComponent(trimmedVenueId)}&refresh=${refresh ? "1" : "0"}&loadId=${encodeURIComponent(loadId)}`,
+        {},
         DASHBOARD_REQUEST_TIMEOUT_MS,
         "The dashboard request timed out while the API continued processing it.",
         requestController
@@ -801,7 +815,8 @@ export function DashboardShell({ configuredApiOrigin }: { configuredApiOrigin?: 
 
       if (!response.ok) {
         shouldAttemptRecovery = response.status >= 500 || response.status === 408;
-        venueRejected = [400, 403, 404, 422].includes(response.status);
+        venueRejected = response.status === 400 || response.status === 403 ||
+          (restoreTab !== undefined && [404, 422].includes(response.status));
         throw await responseError(timedResponse, "Could not load the selected venue.");
       }
 
@@ -854,10 +869,7 @@ export function DashboardShell({ configuredApiOrigin }: { configuredApiOrigin?: 
 
       const progressMessage = message.trim() || "Unexpected dashboard error.";
       const dashboardMessage = formatDashboardErrorMessage(message);
-      if (restoreTab && venueRejected) {
-        saveSession(viewer);
-        setActiveTab("papers");
-      }
+      if (venueRejected) discardRejectedWorkspace(trimmedVenueId);
       setDashboardError(dashboardMessage);
       setLoadProgress({
         venueId: trimmedVenueId,
@@ -871,11 +883,11 @@ export function DashboardShell({ configuredApiOrigin }: { configuredApiOrigin?: 
     } finally {
       if (dashboardRequest.current === requestController) {
         dashboardRequest.current = null;
+        setIsLoadingDashboard(false);
       }
       if (activeLoadId.current === loadId) {
         stopProgressPolling(true);
       }
-      setIsLoadingDashboard(false);
     }
   }
 
@@ -890,13 +902,12 @@ export function DashboardShell({ configuredApiOrigin }: { configuredApiOrigin?: 
 
     try {
       const timedResponse = await fetchWithTimeout(
-        apiUrl("/api/session/login", configuredApiOrigin),
+        "/api/session/login",
         {
           method: "POST",
           headers: {
             "Content-Type": "application/json"
           },
-          credentials: "include",
           body: JSON.stringify({ username, password })
         },
         LOGIN_REQUEST_TIMEOUT_MS,
@@ -924,11 +935,8 @@ export function DashboardShell({ configuredApiOrigin }: { configuredApiOrigin?: 
     setDashboardError(null);
     try {
       const timedResponse = await fetchWithTimeout(
-        apiUrl("/api/session/logout", configuredApiOrigin),
-        {
-          method: "POST",
-          credentials: "include"
-        },
+        "/api/session/logout",
+        { method: "POST" },
         SESSION_REQUEST_TIMEOUT_MS,
         "Sign out timed out. Your session may still be active."
       );
@@ -951,6 +959,7 @@ export function DashboardShell({ configuredApiOrigin }: { configuredApiOrigin?: 
     stopProgressPolling(true);
     dashboardRequest.current?.abort();
     dashboardRequest.current = null;
+    setIsLoadingDashboard(false);
     saveSession(null);
     setPendingWorkspace(null);
     setViewer(null);
@@ -971,7 +980,6 @@ export function DashboardShell({ configuredApiOrigin }: { configuredApiOrigin?: 
     }
     clearClientSession();
     setAuthError("Your OpenReview session expired. Sign in again to continue.");
-    setIsLoadingDashboard(false);
   }, [clearClientSession]);
 
   const openDiscoveredVenue = useEffectEvent((id: string, refresh: boolean, tab?: TabKey) => {
@@ -984,7 +992,7 @@ export function DashboardShell({ configuredApiOrigin }: { configuredApiOrigin?: 
     let cancelled = false;
     async function discover() {
       try {
-        const result = await fetchVenues(configuredApiOrigin, controller);
+        const result = await fetchVenues(controller);
         if (cancelled) return;
         setViewer(result.viewer);
         setVenues(result.venues);
@@ -1022,15 +1030,16 @@ export function DashboardShell({ configuredApiOrigin }: { configuredApiOrigin?: 
       cancelled = true;
       controller.abort();
     };
-  }, [viewer, venues, pendingWorkspace, configuredApiOrigin, handleSessionExpired, isLoggingOut]);
+  }, [viewer, venues, pendingWorkspace, handleSessionExpired, isLoggingOut]);
 
   const loadedDashboard =
     dashboard?.venue.venueId.trim() === venueId.trim() ? dashboard : null;
   const activeVenueId = loadedDashboard?.venue.venueId ?? "";
   const activeVenueName = venues?.find((venue) => venue.venueId === activeVenueId)?.name || activeVenueId;
+  const activeSnapshot = loadedDashboard?.venue.lastSyncedAt;
 
   const handleExport = useCallback(async () => {
-    if (!activeVenueId) {
+    if (!activeVenueId || !activeSnapshot) {
       setExportError("Load a venue before exporting.");
       return;
     }
@@ -1041,8 +1050,8 @@ export function DashboardShell({ configuredApiOrigin }: { configuredApiOrigin?: 
 
     try {
       const timedResponse = await fetchWithTimeout(
-        apiUrl(`/api/dashboard/export?venueId=${encodeURIComponent(activeVenueId)}`, configuredApiOrigin),
-        { credentials: "include" },
+        `/api/dashboard/export?venueId=${encodeURIComponent(activeVenueId)}`,
+        { headers: { "If-Match": `"${activeSnapshot}"` } },
         EXPORT_REQUEST_TIMEOUT_MS,
         "Export timed out. Try again in a moment."
       );
@@ -1077,7 +1086,7 @@ export function DashboardShell({ configuredApiOrigin }: { configuredApiOrigin?: 
     } finally {
       setIsExporting(false);
     }
-  }, [activeVenueId, activeVenueName, configuredApiOrigin, handleSessionExpired]);
+  }, [activeVenueId, activeVenueName, activeSnapshot, handleSessionExpired]);
 
   function handleLoadOrRefresh(nextVenueId: string) {
     setPendingWorkspace(null);

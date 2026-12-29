@@ -1,20 +1,22 @@
-<p align="center">
+<div align="center">
     <img src="./assets/logo.png" width="420" alt="ARR SAC Tool" />
-</p>
-
-<p align="center">
-    <a href="./CHANGELOG.md"><img src="https://img.shields.io/github/v/tag/ymcui/ARR-SAC-Tool?sort=semver&amp;label=version" alt="Release Version" /></a>
+    <br><br>
+    <a href="https://github.com/ymcui/ARR-SAC-Tool/releases/latest"><img src="https://img.shields.io/github/v/release/ymcui/ARR-SAC-Tool?label=version" alt="Release Version" /></a>
     <a href="./LICENSE"><img src="https://img.shields.io/github/license/ymcui/ARR-SAC-Tool" alt="License" /></a>
-    <a href="#requirements"><img src="https://img.shields.io/badge/Node.js-20.19.0%2B-43853D?logo=nodedotjs&amp;logoColor=white" alt="Node.js 20.19.0+" /></a>
     <a href="#requirements"><img src="https://img.shields.io/badge/Python-3.9%2B-3776AB?logo=python&amp;logoColor=white" alt="Python 3.9+" /></a>
     <a href="https://github.com/ymcui/ARR-SAC-Tool/commits/main/"><img src="https://img.shields.io/github/last-commit/ymcui/ARR-SAC-Tool" alt="Last Commit" /></a>
-</p>
+    <a href="https://colab.research.google.com/github/ymcui/ARR-SAC-Tool/blob/v4.0.0/notebooks/arr_sac_tool.ipynb"><img src="https://colab.research.google.com/assets/colab-badge.svg" alt="Open in Colab" /></a>
+    <br><br>
+</div>
 
 A dashboard for Senior Area Chairs (SACs) during ACL Rolling Review (ARR) and the commitment stage of supported conferences. By default, it runs on your own computer.
 
+> [!NOTE]
+> **New in v4.0** — The Python wheel includes the web interface. No Node.js, npm, or Git required. All users are recommended to upgrade.
+
 💻 What You Can Monitor:
 - Per-paper status, scores, comments, and analytics
-- ARR-stage area chair (AC) status, meta-review management
+- ARR-stage area chair (AC) status and meta-review progress
 - Delay notifications and emergency declarations in **Alerts**
 - Confidential comments and issue reports about reviews and meta-reviews in **Comments**
 - Commitment-stage ranking fields, including XLSX export for offline SAC ranking
@@ -23,65 +25,56 @@ A dashboard for Senior Area Chairs (SACs) during ACL Rolling Review (ARR) and th
     <img src="./assets/banner.jpg" alt="Dashboard preview showing paper and review status" />
 </p>
 
-> [!NOTE]
-> - Use the latest code when available (an icon will show) to get the latest features and bug fixes.
-> - For detailed changelog, please check [CHANGELOG.md](./CHANGELOG.md).
+## Requirements
+
+- An OpenReview account with the appropriate role and paper assignments for your venue. Sign-in requiring MFA is not supported.
+- [Python](https://www.python.org/downloads/) 3.9 or newer with pip (**Python 3.12 recommended**).
+
+<details>
+<summary>Troubleshooting</summary>
+
+- On Python 3.13 or newer, `editdistance` may require a C++ compiler.
+- If `arr-sac-tool` is not found, try `python -m arr_sac_tool`.
+- If port 8000 is busy, use `arr-sac-tool --port 8080`.
+
+</details>
+
+## Quick start
+
+### Install or upgrade
+
+1. If the dashboard is running, stop it with `Ctrl+C` first.
+
+2. Download the latest `.whl` file on the [latest GitHub release](https://github.com/ymcui/ARR-SAC-Tool/releases/latest) page. For example, the wheel for v4.0.0 is `arr_sac_tool-4.0.0-py3-none-any.whl`. To install it, run
+
+```bash
+python -m pip install --upgrade ./arr_sac_tool-4.0.0-py3-none-any.whl
+```
+
+### Run
+
+```bash
+arr-sac-tool
+```
+
+Keep the terminal open and sign in with your OpenReview email and password. If your browser doesn't open automatically, go to [http://127.0.0.1:8000](http://127.0.0.1:8000).
+
+To stop the dashboard, press `Ctrl+C` in the terminal.
+
+## Update the Dashboard
+
+**Update available** links to the latest GitHub release. See [CHANGELOG.md](./CHANGELOG.md) for details.
 
 ## Latest Supported Venues
 
 The following venues are actually verified and used. The tool may also work for other venues. Give it a try.
 
-**ARR Stage:** 
+**ARR Stage:**
 - aclweb.org/ACL/ARR/2026/January, aclweb.org/ACL/ARR/2026/March, aclweb.org/ACL/ARR/2026/May, aclweb.org/ACL/ARR/2026/August
 
 **Commitment Stage:**
 - aclweb.org/ACL/2026/Conference
 - EMNLP/2026/Conference
-
-## Requirements
-
-- An OpenReview account with the appropriate role for your venue
-- [Node.js](https://nodejs.org/) 20.19.0 or newer, which includes `npm`
-- [Python](https://www.python.org/downloads/) 3.9 or newer
-- [Git](https://git-scm.com/downloads) to download and update the dashboard
-
-## Installation
-
-Already installed? [Start the dashboard](#start-the-dashboard). If you previously skipped the build step, follow the [update instructions](#update-the-dashboard) once.
-
-For your first installation, open a terminal and run these commands to download and build the dashboard.
-
-```bash
-git clone https://github.com/ymcui/ARR-SAC-Tool.git
-cd ARR-SAC-Tool
-npm install
-npm run build
-```
-
-## Start the Dashboard
-
-Each time you want to use the dashboard, run this command in the `ARR-SAC-Tool` folder.
-
-```bash
-npm start
-```
-
-1. The first launch may take a few minutes while the dashboard creates a local Python environment (`.venv`) and installs the required packages automatically.
-
-2. Keep the terminal open. Once the dashboard is ready, open [http://127.0.0.1:8000](http://127.0.0.1:8000) in your browser and sign in with your OpenReview email and password.
-
-3. To stop the dashboard, press `Ctrl+C` in the terminal.
-
-## Update the Dashboard
-
-I recommend using the latest version to get new features and fixes. Stop the dashboard if it is running. Then run these commands in the `ARR-SAC-Tool` folder to download, build, and start the latest version.
-
-```bash
-git pull
-npm install
-npm run build
-npm start
-```
 
 ## Usage for ARR Stage
 
@@ -165,7 +158,7 @@ In `Analytics`, you can view various metrics and visualizations related to the p
 
 Choose a conference under **Commitment Stage**, then open **Papers** to see your assignments. Some conferences list ARR SACs as ACs in OpenReview, so the venue card may show **AC**.
 
-To rank papers offline, click **Export XLSX** on the **Papers** page. The workbook includes review scores, available meta-reviews, and blank fields for your rankings and recommendations.
+To rank papers offline, click **Export XLSX** on the **Papers** page. The workbook includes review scores, available meta-reviews, and blank fields for your rankings and recommendations. All loaded active papers appear in paper-number order, regardless of your search or sort settings.
 
 <p align="center">
     <br>
@@ -174,62 +167,19 @@ To rank papers offline, click **Export XLSX** on the **Papers** page. The workbo
 </p>
 
 > [!CAUTION]
->  Please do not solely rely on the exported Excel file for ranking, as it may not contain all the information you need (like detailed reviews, etc.). Always check the original OpenReview page for each paper to get the full context before making your final decision.
+> Excel edits stay in the workbook. Check the full reviews and submit your recommendations in OpenReview.
 
 ## Running In Colab (not recommended)
 
-For everyday use, we recommend running the dashboard locally. For temporary access, use the [ARR SAC Tool in Colab notebook](https://colab.research.google.com/drive/1b-jFIEwWNPZVPwTS_FL8iQoVe4ijj6TL?usp=sharing) or follow the steps below in a fresh Colab runtime that meets the [Node.js requirement](#requirements). Run each block in a separate cell.
-
-First, clone the repository and open its folder.
-
-```python
-!git clone https://github.com/ymcui/ARR-SAC-Tool.git
-%cd ARR-SAC-Tool
-```
-
-Next, install the dependencies, build the dashboard, and start it in the background. Wait for `Dashboard ready` before running the next cell.
-
-```bash
-%%bash
-set -e
-npm install
-npm run build
-nohup env ARR_SAC_USE_SYSTEM_PYTHON=1 ARR_SAC_API_PYTHON=python3 \
-  npm start </dev/null >/tmp/arr-sac-tool.log 2>&1 &
-
-for i in {1..60}; do
-  if curl -fs http://127.0.0.1:8000/api/health >/dev/null; then
-    echo "Dashboard ready"
-    exit 0
-  fi
-  sleep 1
-done
-echo "Dashboard startup timed out. Check /tmp/arr-sac-tool.log." >&2
-tail -n 50 /tmp/arr-sac-tool.log >&2
-exit 1
-```
-
-Finally, open a temporary Cloudflare tunnel to the web server on port `8000`. The web server forwards API requests to the backend on port `8001`.
-
-```bash
-%%bash
-set -e
-wget -q https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -O cloudflared
-chmod +x cloudflared
-./cloudflared tunnel --url http://127.0.0.1:8000
-```
-
-Open the `trycloudflare.com` URL shown in the output. Keep the tunnel cell running while you use the dashboard.
-
-> [!CAUTION]
-> Anyone with the tunnel URL can reach the dashboard. Keep the URL private. When you finish, sign out and stop the tunnel cell to close public access. The dashboard continues running in the background until you stop it or the runtime shuts down.
+For temporary access, use the [ARR SAC Tool in Colab notebook](https://colab.research.google.com/github/ymcui/ARR-SAC-Tool/blob/v4.0.0/notebooks/arr_sac_tool.ipynb).
 
 ## Privacy
 
 - The dashboard backend sends your email and password to OpenReview to sign you in. The app does not save your password to disk.
-- By default, the backend runs on your computer. With the Colab setup above, your login and dashboard requests pass through the Cloudflare tunnel to the backend in your Colab runtime.
+- With Colab, your credentials and review data pass through Google's infrastructure. Only use it if your venue and institution allow this.
 - The backend caches dashboard data in memory. Your browser remembers recent venue IDs separately for each OpenReview profile.
+- Update checks contact GitHub without sending OpenReview credentials or review data.
 
 ## Feedback
 
-As ARR and *ACL conferences are making updates to processes and tools, the provided tools may not fully adapt to any ARR cycle or commitment stage. If you encounter any issues or have suggestions for improvement, please feel free to open an issue in this repository.
+As ARR and *ACL conferences are making updates to processes and tools, the provided tools may not fully adapt to any ARR cycle or commitment stage. If you encounter any issues or have suggestions for improvement, please feel free to open an issue in this repository. Please omit personal and confidential information.

@@ -3,6 +3,22 @@ import { spawnSync } from "node:child_process";
 import test from "node:test";
 
 import { createNpmInvocation } from "./npm-invocation.mjs";
+import { dashboardEnvironment } from "./python-command.mjs";
+
+test("keeps the caller's settings and strips OpenReview login variables from child processes", () => {
+  const caller = Object.freeze({
+    OPENREVIEW_USERNAME: "inherited@example.org",
+    OpenReview_Password: "unused",
+    ARR_SAC_WEB_PORT: "6001",
+    PATH: "/example/bin",
+    PYTHONPATH: "/example/lib"
+  });
+  assert.deepEqual(dashboardEnvironment(caller), {
+    ARR_SAC_WEB_PORT: "6001",
+    PATH: "/example/bin",
+    PYTHONPATH: "/example/lib"
+  });
+});
 
 test("keeps direct npm execution on POSIX platforms", () => {
   const args = ["run", "dev", "--workspace", "@arr-sac/web"];

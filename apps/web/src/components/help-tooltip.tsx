@@ -1,5 +1,3 @@
-"use client";
-
 import { useId, useState } from "react";
 
 export function HelpTooltip({ label, description }: { label: string; description: string }) {

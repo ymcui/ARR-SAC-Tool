@@ -13,8 +13,8 @@ import pytest
 import requests
 from fastapi.testclient import TestClient
 
-from app.main import application_version, create_app
-from app.schemas import (
+from arr_sac_tool.main import application_version, create_app
+from arr_sac_tool.schemas import (
     DashboardResponse,
     PaperRecord,
     ScoreSummary,
@@ -22,8 +22,9 @@ from app.schemas import (
     VenueInfo,
     ViewerInfo,
 )
-from app.services.export_xlsx import build_dashboard_export_xlsx
-from app.services.openreview_gateway import (
+from arr_sac_tool.services.dashboard_logic import build_dashboard_response
+from arr_sac_tool.services.export_xlsx import build_dashboard_export_xlsx
+from arr_sac_tool.services.openreview_gateway import (
     AuthenticationError,
     AuthenticationMfaRequired,
     AuthenticationServiceError,
@@ -32,7 +33,7 @@ from app.services.openreview_gateway import (
     DashboardRateLimitError,
     OpenReviewGateway,
 )
-from app.session_store import SessionStore
+from arr_sac_tool.session_store import SessionStore
 
 
 FIXTURE_PATH = Path(__file__).parent / "fixtures" / "openreview_snapshot.json"
@@ -73,6 +74,10 @@ class BlockingGateway(FakeGateway):
 
 def load_fixture() -> dict:
     return json.loads(FIXTURE_PATH.read_text())
+
+
+def export_headers(dashboard) -> dict:
+    return {"If-Match": f'"{dashboard.json()["venue"]["lastSyncedAt"]}"'}
 
 
 def _sheet_cell_text(sheet_xml: str, cell_ref: str) -> str:
@@ -253,6 +258,7 @@ def test_venue_load_distinguishes_upstream_outages_from_rejected_venues(failure,
 
     assert response.status_code == expected_status
     assert progress.json()["done"] is True
+    assert progress.json()["phase"] == ("rejected" if expected_status == 400 else "error")
     assert progress.json()["error"] == response.json()["detail"]
 
 
@@ -452,7 +458,8 @@ def test_failed_refresh_does_not_reuse_an_earlier_snapshot(upstream_status, expe
     client = TestClient(create_app(gateway=gateway, session_store=TrackingStore()))
     client.post("/api/session/login", json={"username": "demo@example.com", "password": "secret"})
     venue = {"venueId": "aclweb.org/ACL/ARR/2026/March"}
-    assert client.get("/api/dashboard", params=venue).status_code == 200
+    original = client.get("/api/dashboard", params=venue)
+    assert original.status_code == 200
 
     def refresh(load_id):
         return client.get("/api/dashboard", params={**venue, "refresh": 1, "loadId": load_id})
@@ -472,7 +479,7 @@ def test_failed_refresh_does_not_reuse_an_earlier_snapshot(upstream_status, expe
 
     assert gateway.fetch_count == 2
     assert client.get("/api/dashboard/progress", params=venue).json()["error"] == "Venue check failed."
-    export = client.get("/api/dashboard/export", params=venue)
+    export = client.get("/api/dashboard/export", params=venue, headers=export_headers(original))
     assert export.status_code == (404 if upstream_status == 403 else 200)
     assert client.get("/api/dashboard", params=venue).status_code == expected_status
     assert gateway.fetch_count == 3
@@ -519,7 +526,11 @@ def test_dashboard_export_endpoint_returns_cached_workspace_xlsx() -> None:
     dashboard_response = client.get("/api/dashboard", params={"venueId": "aclweb.org/ACL/ARR/2026/March"})
     assert dashboard_response.status_code == 200
 
-    export_response = client.get("/api/dashboard/export", params={"venueId": "aclweb.org/ACL/ARR/2026/March"})
+    export_response = client.get(
+        "/api/dashboard/export",
+        params={"venueId": "aclweb.org/ACL/ARR/2026/March"},
+        headers=export_headers(dashboard_response),
+    )
 
     assert export_response.status_code == 200
     assert export_response.headers["content-type"].startswith(
@@ -544,12 +555,13 @@ def test_export_keeps_the_loaded_venue_after_cache_expiry_until_session_ends() -
     venue = {"venueId": "EMNLP/2026/Conference"}
 
     assert client.post("/api/session/login", json=credentials).status_code == 200
-    assert client.get("/api/dashboard", params=venue).status_code == 200
+    original = client.get("/api/dashboard", params=venue)
+    assert original.status_code == 200
     gateway.snapshot["submissions"][0]["content"]["paper_type"]["value"] = "Short"
 
     now = 181
     sessions.prune()
-    export = client.get("/api/dashboard/export", params=venue)
+    export = client.get("/api/dashboard/export", params=venue, headers=export_headers(original))
     assert export.status_code == 200
     with zipfile.ZipFile(BytesIO(export.content)) as workbook:
         sheet = workbook.read("xl/worksheets/sheet1.xml").decode("utf-8")
@@ -560,7 +572,10 @@ def test_export_keeps_the_loaded_venue_after_cache_expiry_until_session_ends() -
     reloaded = client.get("/api/dashboard", params=venue)
     assert reloaded.json()["papers"][0]["paperType"] == "Short"
     assert gateway.fetch_count == 2
-    updated_export = client.get("/api/dashboard/export", params=venue)
+    stale = client.get("/api/dashboard/export", params=venue, headers=export_headers(original))
+    assert stale.status_code == 412
+    assert "Load / Refresh" in stale.json()["detail"]
+    updated_export = client.get("/api/dashboard/export", params=venue, headers=export_headers(reloaded))
     with zipfile.ZipFile(BytesIO(updated_export.content)) as workbook:
         assert _sheet_cell_text(workbook.read("xl/worksheets/sheet1.xml").decode("utf-8"), "C2") == "Short"
 
@@ -568,6 +583,33 @@ def test_export_keeps_the_loaded_venue_after_cache_expiry_until_session_ends() -
     assert client.get("/api/dashboard/export", params=venue).status_code == 401
     assert client.post("/api/session/login", json=credentials).status_code == 200
     assert client.get("/api/dashboard/export", params=venue).status_code == 404
+
+
+def test_export_requires_the_displayed_snapshot_after_another_tab_refreshes_or_signs_in() -> None:
+    gateway = FakeGateway(load_fixture())
+    client = TestClient(create_app(gateway=gateway))
+    venue = {"venueId": "EMNLP/2026/Conference"}
+    credentials = {"username": "demo@example.com", "password": "secret"}
+    assert client.post("/api/session/login", json=credentials).status_code == 200
+    first = client.get("/api/dashboard", params=venue)
+    assert client.get("/api/dashboard/export", params=venue).status_code == 428
+    assert client.get("/api/dashboard/export", params=venue, headers=export_headers(first)).status_code == 200
+
+    gateway.snapshot["submissions"][0]["number"] = 97
+    second = client.get("/api/dashboard", params={**venue, "refresh": 1})
+    assert export_headers(first) != export_headers(second)
+    for headers in (export_headers(first), {"If-Match": "*"}):
+        stale = client.get("/api/dashboard/export", params=venue, headers=headers)
+        assert stale.status_code == 412
+        assert "content-disposition" not in stale.headers
+    assert client.get("/api/dashboard/export", params=venue, headers=export_headers(second)).status_code == 200
+
+    gateway.snapshot["viewer"] = {"id": "~Other1", "fullname": "Other SAC"}
+    assert client.post("/api/session/login", json=credentials).status_code == 200
+    third = client.get("/api/dashboard", params=venue)
+    assert third.json()["viewer"]["id"] == "~Other1"
+    assert client.get("/api/dashboard/export", params=venue, headers=export_headers(second)).status_code == 412
+    assert client.get("/api/dashboard/export", params=venue, headers=export_headers(third)).status_code == 200
 
 
 def test_commitment_export_matches_sac_ranking_template_shape() -> None:
@@ -632,3 +674,24 @@ def test_commitment_export_matches_sac_ranking_template_shape() -> None:
     assert '<alignment vertical="center" wrapText="1"/>' in styles_xml
     assert "https://openreview.net/forum?id=commitment-3232" in rels_xml
     assert [_sheet_cell_text(sheet_xml, f"{column}2") for column in "STUVWXY"] == [""] * 7
+
+
+def test_commitment_export_preserves_xml_characters_and_truncates_before_cleaning() -> None:
+    dashboard = build_dashboard_response(load_fixture(), "EMNLP/2026/Conference")
+    paper = dashboard.papers[0]
+    valid = "Review <A & B>\t\n\r中\ud7ff\ue000\ufffd\U00010000📄\U0010ffff"
+    invalid = "\x00\x08\x0b\x0c\x0e\x1f\ud800\udfff\ufffe\uffff"
+    paper.metaReviewText = valid + invalid + "end"
+    paper.responseToMetaReview = "\x00" + "x" * 32767
+    paper.forumUrl = 'https://openreview.net/forum?id=abc&noteId="📄"' + invalid
+    dashboard.papers[1].metaReviewText = "y" * 32767
+
+    with zipfile.ZipFile(BytesIO(build_dashboard_export_xlsx(dashboard))) as workbook:
+        sheet = workbook.read("xl/worksheets/sheet1.xml").decode("utf-8")
+        links = ET.fromstring(workbook.read("xl/worksheets/_rels/sheet1.xml.rels"))
+
+    assert "\t\n\r" in sheet
+    assert _sheet_cell_text(sheet, "M2") == valid.replace("\r", "\n") + "end"
+    assert _sheet_cell_text(sheet, "N2") == "x" * (32767 - 1 - len(" [truncated]")) + " [truncated]"
+    assert _sheet_cell_text(sheet, "M3") == "y" * 32767
+    assert links[0].attrib["Target"] == 'https://openreview.net/forum?id=abc&noteId="📄"'

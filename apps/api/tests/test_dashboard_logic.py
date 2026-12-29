@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from app.services.dashboard_logic import build_dashboard_response
+from arr_sac_tool.services.dashboard_logic import build_dashboard_response
 
 
 FIXTURE_PATH = Path(__file__).parent / "fixtures" / "openreview_snapshot.json"

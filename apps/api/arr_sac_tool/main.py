@@ -1,8 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import faulthandler
-import json
 import logging
 import os
 import platform
@@ -10,14 +8,19 @@ import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Optional
+from urllib.parse import urlsplit
 
 from fastapi import FastAPI, HTTPException, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
+from fastapi.middleware.trustedhost import TrustedHostMiddleware
+from fastapi.staticfiles import StaticFiles
 
-from app.schemas import DashboardLoadProgress, DashboardResponse, LoginRequest, SessionVenues, ViewerInfo
-from app.services.dashboard_logic import build_dashboard_response
-from app.services.export_xlsx import XLSX_MEDIA_TYPE, build_dashboard_export_xlsx, export_filename
-from app.services.openreview_gateway import (
+from arr_sac_tool import application_version
+from arr_sac_tool.schemas import DashboardLoadProgress, DashboardResponse, LoginRequest, SessionVenues, ViewerInfo
+from arr_sac_tool.services.dashboard_logic import build_dashboard_response
+from arr_sac_tool.services.export_xlsx import XLSX_MEDIA_TYPE, build_dashboard_export_xlsx, export_filename
+from arr_sac_tool.services.openreview_gateway import (
     AuthenticationError,
     AuthenticationMfaRequired,
     AuthenticationServiceError,
@@ -26,28 +29,31 @@ from app.services.openreview_gateway import (
     DashboardRateLimitError,
     OpenReviewGateway,
 )
-from app.session_store import SessionStore
+from arr_sac_tool.session_store import SessionStore
+from arr_sac_tool.updates import router as updates_router
 
 SESSION_COOKIE_NAME = "arr_sac_session"
 DASHBOARD_LOAD_WAIT_TIMEOUT_SECONDS = 5 * 60
 SESSION_PRUNE_INTERVAL_SECONDS = 60
 logger = logging.getLogger(__name__)
-faulthandler.enable()
 
 
-def application_version() -> str:
-    configured_version = os.getenv("ARR_SAC_APP_VERSION", "").strip()
-    if configured_version:
-        return configured_version
-
-    package_path = Path(__file__).resolve().parents[3] / "package.json"
-    try:
-        package = json.loads(package_path.read_text(encoding="utf-8"))
-        version = package.get("version")
-        return str(version) if version else "0.0.0"
-    except (OSError, ValueError, TypeError):
-        logger.warning("Could not read application version from %s", package_path, exc_info=True)
-        return "0.0.0"
+def public_origin() -> str:
+    """An HTTPS notebook proxy may rewrite Host before reaching loopback."""
+    origin = os.getenv("ARR_SAC_PUBLIC_ORIGIN", "").strip().rstrip("/")
+    if origin:
+        url = urlsplit(origin)
+        if (
+            url.scheme != "https"
+            or not url.hostname
+            or "*" in origin
+            or url.username is not None
+            or url.path
+            or url.query
+            or url.fragment
+        ):
+            raise ValueError("ARR_SAC_PUBLIC_ORIGIN must be an HTTPS origin without a path.")
+    return origin
 
 
 def secure_session_cookie(request: Request) -> bool:
@@ -83,8 +89,15 @@ def configured_cors_origins() -> list[str]:
 def create_app(
     gateway: Optional[OpenReviewGateway] = None,
     session_store: Optional[SessionStore] = None,
+    *,
+    static_dir: Optional[Path] = None,
 ) -> FastAPI:
     sessions = session_store or SessionStore()
+    serving_ui = static_dir is not None
+    origin = public_origin() if serving_ui else ""
+    embedded = serving_ui and os.getenv("ARR_SAC_EMBEDDED") == "1"
+    if embedded and not origin:
+        raise ValueError("ARR_SAC_EMBEDDED requires an explicit ARR_SAC_PUBLIC_ORIGIN.")
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
@@ -105,26 +118,62 @@ def create_app(
             await prune_task
             sessions.close_all()
 
-    app = FastAPI(title="ARR SAC Dashboard API", version=application_version(), lifespan=lifespan)
+    app = FastAPI(
+        title="ARR SAC Dashboard API",
+        version=application_version(),
+        lifespan=lifespan,
+        openapi_url=None if serving_ui else "/openapi.json",
+    )
     app.state.gateway = gateway or OpenReviewGateway()
     app.state.sessions = sessions
+    app.include_router(updates_router)
 
-    app.add_middleware(
-        CORSMiddleware,
-        allow_origins=configured_cors_origins(),
-        allow_credentials=True,
-        allow_methods=["*"],
-        allow_headers=["*"],
-    )
+    @app.middleware("http")
+    async def browser_policy(request: Request, call_next):
+        api = request.url.path.startswith("/api/")
+        if serving_ui and api:
+            # Browsers include Origin on login/logout. Same-origin GETs and
+            # local health probes need not send it.
+            source = request.headers.get("origin")
+            expected = origin or str(request.base_url).rstrip("/")
+            if source is not None and source != expected:
+                return Response(status_code=403, headers={"Cache-Control": "no-store"})
+        response = await call_next(request)
+        if api:
+            response.headers["Cache-Control"] = "no-store"
+        elif serving_ui:
+            # Vite fingerprints generated chunks, but not index.html or public files.
+            if request.url.path.startswith("/assets/") and response.status_code == 200:
+                response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+                # Windows may derive .js from a non-JavaScript registry entry.
+                if request.url.path.endswith(".js"):
+                    response.headers["Content-Type"] = "text/javascript"
+                elif request.url.path.endswith(".css"):
+                    response.headers["Content-Type"] = "text/css"
+            else:
+                response.headers["Cache-Control"] = "no-cache"
+        return response
+
+    if serving_ui:
+        hosts = ["127.0.0.1", "localhost"]
+        if origin:
+            hosts.append(urlsplit(origin).hostname)
+        app.add_middleware(TrustedHostMiddleware, allowed_hosts=hosts, www_redirect=False)
+    else:
+        app.add_middleware(
+            CORSMiddleware,
+            allow_origins=configured_cors_origins(),
+            allow_credentials=True,
+            allow_methods=["*"],
+            allow_headers=["*"],
+        )
 
     @app.get("/api/health")
     def health() -> dict:
-        return {
-            "status": "ok",
-            "backend": "fastapi",
-            "pythonVersion": platform.python_version(),
-            "activeSessions": app.state.sessions.count(),
-        }
+        status = {"status": "ok", "backend": "fastapi", "version": app.version}
+        if not origin:
+            status.update(pythonVersion=platform.python_version(), activeSessions=app.state.sessions.count())
+        return status
 
     @app.post("/api/session/login", response_model=ViewerInfo)
     def login(payload: LoginRequest, request: Request, response: Response) -> ViewerInfo:
@@ -146,33 +195,31 @@ def create_app(
             key=SESSION_COOKIE_NAME,
             value=session_id,
             httponly=True,
-            samesite="lax",
-            secure=secure_session_cookie(request),
+            samesite="none" if embedded else "lax",
+            secure=bool(origin) or secure_session_cookie(request),
             path="/",
         )
         return viewer
 
     @app.get("/api/session/venues", response_model=SessionVenues)
-    def session_venues(request: Request, response: Response) -> SessionVenues:
-        headers = {"Cache-Control": "no-store"}
+    def session_venues(request: Request) -> SessionVenues:
         session_id = request.cookies.get(SESSION_COOKIE_NAME)
         if not session_id:
-            raise HTTPException(status_code=401, detail="Login required.", headers=headers)
+            raise HTTPException(status_code=401, detail="Login required.")
         session = app.state.sessions.get_session(session_id)
         if session is None:
-            raise HTTPException(status_code=401, detail="Session expired.", headers=headers)
+            raise HTTPException(status_code=401, detail="Session expired.")
 
         try:
             venues = app.state.gateway.discover_venues(session.client, session.viewer.id)
         except DashboardAuthenticationError as exc:
             app.state.sessions.delete_session(session_id)
-            raise HTTPException(status_code=401, detail=str(exc), headers=headers) from exc
+            raise HTTPException(status_code=401, detail=str(exc)) from exc
         except DashboardRateLimitError as exc:
-            raise HTTPException(status_code=429, detail=str(exc), headers=headers) from exc
+            raise HTTPException(status_code=429, detail=str(exc)) from exc
         except DashboardFetchError as exc:
-            raise HTTPException(status_code=502, detail=str(exc), headers=headers) from exc
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
 
-        response.headers.update(headers)
         return SessionVenues(viewer=session.viewer, venues=venues)
 
     @app.post("/api/session/logout")
@@ -184,8 +231,8 @@ def create_app(
             key=SESSION_COOKIE_NAME,
             path="/",
             httponly=True,
-            samesite="lax",
-            secure=secure_session_cookie(request),
+            samesite="none" if embedded else "lax",
+            secure=bool(origin) or secure_session_cookie(request),
         )
         return {"status": "ok"}
 
@@ -289,7 +336,8 @@ def create_app(
                 return cached
 
             message = dashboard_load.error or "The dashboard refresh did not complete."
-            set_progress("error", message, 0, 0, done=True, error=message)
+            phase = "rejected" if dashboard_load.status_code == 400 else "error"
+            set_progress(phase, message, done=True, error=message)
             raise HTTPException(status_code=dashboard_load.status_code, detail=message)
 
         set_progress("venue", "Starting venue load...", 0, 0)
@@ -316,7 +364,9 @@ def create_app(
             except DashboardFetchError as exc:
                 load_error = str(exc)
                 load_error_status = 502 if exc.is_transient else 400
-                set_progress("error", load_error, 0, 0, done=True, error=load_error)
+                # Recovery after a lost response must also discard a rejected venue.
+                phase = "rejected" if load_error_status == 400 else "error"
+                set_progress(phase, load_error, done=True, error=load_error)
                 raise HTTPException(status_code=load_error_status, detail=load_error) from exc
             except Exception as exc:
                 logger.exception("Unhandled dashboard fetch error for venue %s", venueId)
@@ -414,6 +464,15 @@ def create_app(
         if cached is None:
             raise HTTPException(status_code=404, detail="Load the selected venue before exporting.")
 
+        # Check the same snapshot that will be serialized. Another tab or a
+        # disconnected refresh can replace the cache behind the displayed table.
+        expected = request.headers.get("if-match")
+        if expected != f'"{cached.venue.lastSyncedAt}"':
+            raise HTTPException(
+                status_code=412 if expected else 428,
+                detail="The workspace has changed. Use Load / Refresh before exporting.",
+            )
+
         content = build_dashboard_export_xlsx(cached)
         filename = export_filename(venueId)
         return Response(
@@ -422,7 +481,8 @@ def create_app(
             headers={"Content-Disposition": f'attachment; filename="{filename}"'},
         )
 
+    if static_dir is not None:
+        files = StaticFiles(directory=static_dir, html=True)
+        app.mount("/", GZipMiddleware(files, minimum_size=1024, compresslevel=4), name="dashboard")
+
     return app
-
-
-app = create_app()

@@ -1,5 +1,3 @@
-"use client";
-
 import { CheckCircleIcon, ChevronDownIcon } from "@heroicons/react/20/solid";
 import { ArrowPathIcon, ArrowRightStartOnRectangleIcon, ClockIcon, XMarkIcon } from "@heroicons/react/24/outline";
 import { FocusEvent, useEffect, useEffectEvent, useRef, useState } from "react";

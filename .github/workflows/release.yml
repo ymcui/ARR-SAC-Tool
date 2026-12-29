@@ -1,0 +1,119 @@
+name: Verify and package ARR SAC Tool
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  script-tests:
+    name: ${{ matrix.os }} / Node ${{ matrix.node-version }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            node-version: "20.19.0"
+          - os: macos-latest
+            node-version: "20.19.0"
+          - os: windows-latest
+            node-version: "20.19.0"
+          - os: windows-latest
+            node-version: "24.x"
+
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: ${{ matrix.node-version }}
+      - run: npm run test:scripts
+
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24.x"
+          cache: npm
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: python scripts/release_notes.py > release-notes.md
+      - run: npm ci
+      - run: npm test
+      # Python build creates the sdist, then builds the wheel from that archive.
+      - run: npm run build:dist
+      - uses: actions/upload-artifact@v7
+        with:
+          name: distributions
+          path: |
+            dist/*.whl
+            dist/*.tar.gz
+            release-notes.md
+          if-no-files-found: error
+
+  install:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        python: ["3.11", "3.12"]
+        include:
+          - os: ubuntu-22.04
+            python: "3.9"
+          - os: ubuntu-latest
+            python: "3.13"
+          - os: ubuntu-latest
+            python: "3.14"
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python }}
+      - uses: actions/download-artifact@v8
+        with:
+          name: distributions
+      - name: Install the wheel in a clean environment and exercise the CLI
+        shell: bash
+        run: |
+          python -m venv .venv
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            python_bin=.venv/Scripts/python.exe
+          else
+            python_bin=.venv/bin/python
+          fi
+          "$python_bin" -m pip install dist/*.whl
+          "$python_bin" -m pip check
+          "$python_bin" -I scripts/smoke_wheel.py
+
+  draft:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: [script-tests, install]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: distributions
+      - name: Create a draft for manual review and publication
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          wheel="dist/arr_sac_tool-${version}-py3-none-any.whl"
+          sdist="dist/arr_sac_tool-${version}.tar.gz"
+          test -s "$wheel" && test -s "$sdist" && test -s release-notes.md || exit 1
+          gh release create "$GITHUB_REF_NAME" --verify-tag --draft \
+            --title "ARR SAC Tool $GITHUB_REF_NAME" --notes-file release-notes.md \
+            "$wheel" "$sdist"

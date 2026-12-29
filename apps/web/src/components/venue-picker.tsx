@@ -1,5 +1,3 @@
-"use client";
-
 import { ArrowRightIcon, CheckIcon, ChevronDownIcon } from "@heroicons/react/20/solid";
 import {
   ClipboardDocumentCheckIcon,

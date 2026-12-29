@@ -1,15 +1,14 @@
 import { spawn } from "node:child_process";
+import { setTimeout as delay } from "node:timers/promises";
 
 import { createNpmInvocation } from "./npm-invocation.mjs";
 import { terminateProcessTree } from "./process-tree.mjs";
-import { apiPythonCommand } from "./python-command.mjs";
+import { apiPythonCommand, dashboardEnvironment } from "./python-command.mjs";
 
 const root = process.cwd();
 const apiHost = process.env.ARR_SAC_API_HOST ?? "127.0.0.1";
 const apiPort = process.env.ARR_SAC_API_PORT ?? "8001";
-const webHost = process.env.ARR_SAC_WEB_HOST ?? "127.0.0.1";
 const webPort = process.env.ARR_SAC_WEB_PORT ?? "8000";
-const apiOrigin = process.env.ARR_SAC_API_ORIGIN ?? `http://${apiHost}:${apiPort}`;
 const apiPython = apiPythonCommand(root);
 
 const commands = [
@@ -19,33 +18,22 @@ const commands = [
     args: [
       "-m",
       "uvicorn",
-      "app.main:app",
+      "arr_sac_tool.main:create_app",
+      "--factory",
       "--app-dir",
       "apps/api",
       "--host",
       apiHost,
       "--port",
       apiPort,
-      "--reload"
+      "--reload",
+      "--reload-dir",
+      "apps/api"
     ]
   },
   {
     name: "web",
-    ...createNpmInvocation([
-      "run",
-      "dev",
-      "--workspace",
-      "@arr-sac/web",
-      "--",
-      "--hostname",
-      webHost,
-      "--port",
-      webPort
-    ]),
-    env: {
-      ...process.env,
-      ARR_SAC_API_ORIGIN: apiOrigin
-    }
+    ...createNpmInvocation(["run", "dev", "--workspace", "@arr-sac/web"])
   }
 ];
 
@@ -127,10 +115,10 @@ function shutdown(signal) {
   }, 2000);
 }
 
-function spawnCommand({ name, command, args, env = process.env }) {
+function spawnCommand({ name, command, args }) {
   const child = spawn(command, args, {
     cwd: root,
-    env,
+    env: dashboardEnvironment(),
     stdio: ["inherit", "pipe", "pipe"],
     detached: process.platform !== "win32"
   });
@@ -164,6 +152,32 @@ function spawnCommand({ name, command, args, env = process.env }) {
 process.on("SIGINT", () => shutdown("SIGINT"));
 process.on("SIGTERM", () => shutdown("SIGTERM"));
 
-for (const command of commands) {
-  spawnCommand(command);
+if (Number(apiPort) === Number(webPort)) {
+  console.error("Development requires different ARR_SAC_WEB_PORT and ARR_SAC_API_PORT values.");
+  process.exit(1);
+}
+
+// The web port is also the Console readiness signal. Avoid showing a login
+// form while Python is still starting or has failed to bind the API port.
+spawnCommand(commands[0]);
+const deadline = Date.now() + 30000;
+while (!shuttingDown) {
+  try {
+    const health = await fetch(`http://${apiHost}:${apiPort}/api/health`, {
+      signal: AbortSignal.timeout(1000), redirect: "error"
+    });
+    if (health.ok && (await health.json()).backend === "fastapi") {
+      if (!shuttingDown) spawnCommand(commands[1]);
+      break;
+    }
+  } catch {
+    // The reloader binds before its worker can answer requests.
+  }
+  if (Date.now() >= deadline) {
+    console.error("The development API did not become ready within 30 seconds.");
+    exitCode = 1;
+    shutdown("SIGTERM");
+    break;
+  }
+  await delay(150);
 }

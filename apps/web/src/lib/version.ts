@@ -1,9 +1,8 @@
 import packageInfo from "../../../../package.json";
 
 export const LOCAL_APP_VERSION = packageInfo.version;
-export const GITHUB_PACKAGE_URL = "https://raw.githubusercontent.com/ymcui/ARR-SAC-Tool/main/package.json";
+export const LATEST_VERSION_URL = "/api/version/latest";
 export const GITHUB_REPOSITORY_URL = "https://github.com/ymcui/ARR-SAC-Tool";
-export const GITHUB_CHANGELOG_URL = "https://github.com/ymcui/ARR-SAC-Tool/blob/main/CHANGELOG.md";
 
 type ParsedVersion = {
   major: number;
@@ -12,7 +11,7 @@ type ParsedVersion = {
 };
 
 function parseVersion(version: string): ParsedVersion | null {
-  const match = version.trim().match(/^(\d+)\.(\d+)(?:\.(\d+))?/);
+  const match = version.match(/^(\d+)\.(\d+)\.(\d+)$/);
   if (!match) {
     return null;
   }
@@ -20,7 +19,7 @@ function parseVersion(version: string): ParsedVersion | null {
   return {
     major: Number(match[1]),
     minor: Number(match[2]),
-    patch: Number(match[3] ?? 0)
+    patch: Number(match[3])
   };
 }
 

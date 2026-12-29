@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { vi } from "vitest";
 
 import { PapersPanel } from "@/components/papers-panel";
+import * as format from "@/lib/format";
 import type { PaperRecord, VenueStage, WithdrawnPaperRecord } from "@/lib/types";
 
 const papersFixture: PaperRecord[] = [
@@ -419,6 +420,30 @@ describe("PapersPanel", () => {
       "href",
       "https://openreview.net/forum?id=paper88"
     );
+  });
+
+  it("only reformats changed rows when expanding, sorting, filtering and refreshing papers", async () => {
+    const counts = vi.spyOn(format, "formatCountPair");
+    const user = userEvent.setup();
+    const { rerender } = renderPapersPanel();
+    expect(counts).toHaveBeenCalledTimes(3);
+
+    counts.mockClear();
+    await user.click(screen.getByRole("button", { name: "42" }));
+    expect(screen.getByRole("textbox", { name: "Meta-review for paper 42" })).toBeVisible();
+    expect(counts.mock.calls).toEqual([[3, 4]]);
+
+    counts.mockClear();
+    await user.click(screen.getByRole("button", { name: "Paper" }));
+    await user.type(screen.getByLabelText("Search papers"), "Long");
+    expect(getPaperOrder()).toEqual([88, 42]);
+    expect(screen.getByRole("button", { name: "42" })).toHaveAttribute("aria-expanded", "true");
+    expect(counts).not.toHaveBeenCalled();
+
+    const papers = [{ ...papersFixture[0], completedReviews: 4 }, ...papersFixture.slice(1)];
+    rerender(createElement(PapersPanel, { papers, withdrawnPapers: [] }));
+    expect(screen.getByRole("cell", { name: "4 / 4" })).toBeVisible();
+    expect(counts.mock.calls).toEqual([[4, 4]]);
   });
 
   it("updates all four ARR cards with the filtered view while keeping the venue total", async () => {

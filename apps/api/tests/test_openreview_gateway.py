@@ -1,13 +1,17 @@
 from __future__ import annotations
 
+from io import BytesIO
 from types import SimpleNamespace
+from xml.etree import ElementTree
+from zipfile import ZipFile
 
 import pytest
 import requests
 
-from app.services import openreview_gateway
-from app.services.dashboard_logic import build_dashboard_response
-from app.services.openreview_gateway import (
+from arr_sac_tool.services import openreview_gateway
+from arr_sac_tool.services.dashboard_logic import build_dashboard_response
+from arr_sac_tool.services.export_xlsx import build_dashboard_export_xlsx
+from arr_sac_tool.services.openreview_gateway import (
     AuthenticationError,
     AuthenticationMfaRequired,
     AuthenticationServiceError,
@@ -120,21 +124,89 @@ def test_configured_client_leaves_explicit_login_401_for_authentication_mapping(
     assert response.status_code == 401
 
 
-def test_configured_client_returns_rate_limits_without_retrying_retry_after() -> None:
-    session = openreview_gateway.requests.Session()
-    client = SimpleNamespace(
-        session=session,
-        token="active-token",
-        login_url="https://api2.openreview.net/login",
-        headers={},
-    )
+@pytest.mark.parametrize("method,status,delay,attempts", [
+    ("GET", 429, 0, 1),
+    ("GET", 503, 0, 2),
+    ("GET", 503, 15, 1),
+    ("POST", 503, 0, 1),
+])
+def test_only_fast_get_failures_retry_once(monkeypatch, method, status, delay, attempts) -> None:
+    now = 0
+    calls = []
 
-    openreview_gateway._configure_client_timeouts(client)
+    def send(request, **kwargs):
+        nonlocal now
+        calls.append(request.method)
+        now += delay
+        return LoginResponse(status, {}, headers={"Retry-After": "3600"})
 
-    retries = session.get_adapter("https://").max_retries
-    assert retries.is_retry("GET", 429, has_retry_after=True) is False
-    assert retries.is_retry("GET", 503, has_retry_after=False) is True
-    session.close()
+    monkeypatch.setattr(openreview_gateway, "time", SimpleNamespace(monotonic=lambda: now))
+    with requests.Session() as session:
+        session.trust_env = False
+        monkeypatch.setattr(session, "send", send)
+        openreview_gateway._configure_client_timeouts(SimpleNamespace(session=session))
+        retries = session.get_adapter("https://").max_retries
+        assert retries.is_retry("GET", 429, has_retry_after=True) is False
+        assert retries.total == 0
+        response = session.request(method, "https://api2.openreview.net/groups")
+        assert response.status_code == status
+        assert calls == [method] * attempts
+
+
+def test_discovery_retry_uses_remaining_time_and_logs_only_counts(monkeypatch, caplog) -> None:
+    now = 0
+    limits = []
+    client = login_client(LoginResponse(200, {}))
+
+    def request(method, url, **kwargs):
+        nonlocal now
+        limits.append(kwargs["timeout"].total)
+        now += 2
+        return LoginResponse(503 if len(limits) == 1 else 200, {})
+
+    def groups(*, members):
+        assert client.session.request("GET", "https://api2.openreview.net/groups").ok
+        return [SimpleNamespace(id="EMNLP/2026/Conference/Area_Chairs"), SimpleNamespace(id="private-group")]
+
+    monkeypatch.setattr(openreview_gateway, "time", SimpleNamespace(monotonic=lambda: now))
+    client.session.request = request
+    client.get_all_groups = groups
+    assert len(OpenReviewGateway().discover_venues(client, "~Private1")) == 1
+    assert limits == [25, 23]
+    assert "groups=2 venues=1" in caplog.text
+    assert "venue discovery: requests=2" in caplog.text
+    assert "private-group" not in caplog.text and "~Private1" not in caplog.text
+
+
+def test_dashboard_budget_stops_new_requests_and_resets_after_failure(monkeypatch) -> None:
+    now = 0
+    limits = []
+    client = login_client(LoginResponse(200, {}))
+    client.user = {"profile": {"id": "~Test1"}}
+
+    def request(method, url, **kwargs):
+        nonlocal now
+        timeout = kwargs["timeout"]
+        limits.append((timeout.total, timeout.read_timeout))
+        now += 210
+        return LoginResponse(200, {})
+
+    def groups(**kwargs):
+        client.session.request("GET", "https://api2.openreview.net/groups")
+        return []
+
+    monkeypatch.setattr(openreview_gateway, "time", SimpleNamespace(monotonic=lambda: now, perf_counter=lambda: now))
+    client.session.request = request
+    client.get_group = lambda venue: client.session.request("GET", "https://api2.openreview.net/groups")
+    client.get_all_groups = groups
+    gateway = OpenReviewGateway()
+    with pytest.raises(DashboardFetchError) as exc:
+        gateway.fetch_dashboard_snapshot(client, "aclweb.org/ACL/ARR/2026/March")
+    assert exc.value.is_transient
+    assert isinstance(exc.value.__cause__, requests.Timeout)
+    assert limits == [(210, 90)]
+    assert gateway.discover_venues(client, "~Test1") == []
+    assert limits[-1][0] == 25
 
 
 def test_configured_client_logs_sanitized_quota_headers(caplog) -> None:
@@ -553,6 +625,72 @@ def test_gateway_bulk_fetches_assignment_groups_after_filtering_submissions() ->
     assert any(phase[0] == "scope" for phase in phases)
     assert any(phase[0] == "papers" and phase[3] == 3 for phase in phases)
     assert any(phase[0] == "groups" and phase[3] == 3 for phase in phases)
+    assert phases[-1][0] == "contacts"
+
+
+def test_arr_warns_only_for_assigned_numbers_missing_from_the_batch() -> None:
+    class PartialBatchClient(FakeClient):
+        def get_all_groups(self, prefix, members=None):
+            groups = super().get_all_groups(prefix=prefix, members=members)
+            if members is not None:
+                groups.append(SimpleNamespace(id=f"{prefix}88/Senior_Area_Chairs"))
+            return groups
+
+        def get_all_notes(self, **kwargs):
+            return [note for note in super().get_all_notes(**kwargs) if note.number != 77]
+
+    venue = "aclweb.org/ACL/ARR/2026/March"
+    client = PartialBatchClient()
+    snapshot = OpenReviewGateway().fetch_dashboard_snapshot(client, venue)
+    dashboard = build_dashboard_response(snapshot, venue)
+
+    assert client.batch_note_requests[0]["number"] == [42, 77, 88, 99]
+    assert [paper.paperNumber for paper in dashboard.papers] == [42]
+    assert [paper.paperNumber for paper in dashboard.withdrawnPapers] == [99]
+    # #88 was returned and desk rejected. Neither it nor #99 is missing.
+    assert [(issue.paperNumber, issue.reason) for issue in dashboard.paperAccessIssues] == [
+        (77, "unavailable_arr_submission")
+    ]
+    assert not dashboard.paperAccessIssues[0].commitmentUrl
+    assert not dashboard.paperAccessIssues[0].forumUrl
+
+
+def test_contacts_share_a_short_budget_and_keep_papers_and_available_email(monkeypatch) -> None:
+    now = 0
+    calls = []
+
+    def request(method, url, **kwargs):
+        nonlocal now
+        calls.append((method, kwargs["timeout"].total))
+        now += 8
+        return LoginResponse(200, {})
+
+    class SlowContacts(FakeClient):
+        def get_grouped_edges(self, **kwargs):
+            self.session.request("GET", "https://api2.openreview.net/edges")
+            return super().get_grouped_edges(**kwargs)
+
+        def search_profiles(self, ids):
+            self.session.request("POST", "https://api2.openreview.net/profiles/search")
+            return super().search_profiles(ids)
+
+    monkeypatch.setattr(openreview_gateway, "time", SimpleNamespace(monotonic=lambda: now, perf_counter=lambda: now))
+    client = SlowContacts()
+    client.request = request
+    snapshot = OpenReviewGateway().fetch_dashboard_snapshot(client, "aclweb.org/ACL/ARR/2026/March")
+    assert calls == [("GET", 8)]
+    assert len(snapshot["submissions"]) == 2
+    assert snapshot["area_chair_contacts"]["~Area_ChairShared"]["email"] == "preferred-chair@example.com"
+
+
+@pytest.mark.parametrize("status,error", [(401, DashboardAuthenticationError), (429, DashboardRateLimitError)])
+def test_optional_contacts_preserve_authentication_and_rate_limits(status, error) -> None:
+    class DeniedContacts(FakeClient):
+        def search_profiles(self, ids):
+            raise openreview_gateway.openreview.OpenReviewException({"status": status})
+
+    with pytest.raises(error):
+        OpenReviewGateway().fetch_dashboard_snapshot(DeniedContacts(), "aclweb.org/ACL/ARR/2026/March")
 
 
 def test_gateway_loads_sixty_arr_papers_with_bounded_forum_reply_streams() -> None:
@@ -1048,7 +1186,7 @@ def test_gateway_loads_commitment_entries_from_linked_forums() -> None:
     )
 
 
-def test_gateway_loads_forty_direct_commitments_without_venue_wide_assignment_queries() -> None:
+def test_gateway_loads_forty_direct_commitments_without_venue_wide_assignment_queries(caplog) -> None:
     venue_id = "EMNLP/2026/Conference"
     sac_assignment_id = f"{venue_id}/Senior_Area_Chairs/-/Assignment"
     area_chair_assignment_id = f"{venue_id}/Area_Chairs/-/Assignment"
@@ -1127,7 +1265,8 @@ def test_gateway_loads_forty_direct_commitments_without_venue_wide_assignment_qu
                         invitations=[f"{venue_id}/Submission1/-/Meta_Review"],
                         content={"recommendation": {"value": "Accept"}},
                         tcdate=1712188800000,
-                    )
+                    ),
+                    SimpleNamespace(id="private-unassigned-note", forum="private-unassigned-forum"),
                 ]
 
             assert domain is None
@@ -1177,6 +1316,9 @@ def test_gateway_loads_forty_direct_commitments_without_venue_wide_assignment_qu
     dashboard = build_dashboard_response(snapshot, venue_id)
 
     assert client.request_count == 6
+    assert "forums=40 fetched=2 matched=1" in caplog.text
+    assert "private-unassigned" not in caplog.text
+    assert "~Test_SAC1" not in caplog.text
     assert client.edge_requests == [
         (area_chair_assignment_id, "~Test_SAC1"),
     ]
@@ -1496,6 +1638,137 @@ def test_gateway_skips_out_of_scope_commitment_entries_before_loading_forum() ->
     ]
     assert [submission["id"] for submission in snapshot["submissions"]] == ["arr-paper-42"]
     assert snapshot["submissions"][0]["forum_url"] == "https://openreview.net/forum?id=commitment-7"
+
+
+@pytest.mark.parametrize(
+    ("memberships", "expected"),
+    [
+        (["Commitment7/Area_Chair_ABC"], [7]),
+        (["Commitment7/Area_Chairs"], [7]),
+        (["Submission7/Senior_Area_Chair_1"], [7]),
+        (["Senior_Area_Chairs", "Commitment7/Senior_Area_Chairs"], [7]),
+        (["Area_Chairs", "Submission7/Area_Chair_ABC"], [7]),
+        (["Area_Chairs", "Authors", "Commitment7/Area_Chair_ABC"], [7]),
+        (["Area_Chairs", "Commitment8/Authors"], [7]),
+        (["Commitment42/Area_Chairs"], []),
+        (["Commitment7/Authors", "Commitment8/Reviewers"], []),
+        ([], []),
+    ],
+)
+def test_commitment_dashboard_and_export_respect_assignment_numbers_for_public_notes(memberships, expected):
+    venue = "aclweb.org/ACL/2025/Conference"
+
+    class PublicCommitments(CommitmentBatchClient):
+        user = {"profile": {"id": "~Test_SAC1", "fullname": "Test SAC"}}
+
+        def get_group(self, group_id):
+            assert group_id == venue
+            return SimpleNamespace(content={"submission_name": {"value": "Commitment"}})
+
+        def get_all_groups(self, prefix=None, members=None):
+            assert prefix in (None, venue)
+            if members is None:
+                return []
+            return [SimpleNamespace(id=f"{venue}/{membership}") for membership in memberships]
+
+        def get_all_notes(self, invitation):
+            assert invitation == f"{venue}/-/Commitment"
+            return [
+                SimpleNamespace(
+                    id=f"commitment-{number}",
+                    number=number,
+                    readers=[f"{venue}/Authors", f"{venue}/Area_Chairs"] if "Authors" in memberships else ["everyone"],
+                    content={"paper_link": {"value": f"https://openreview.net/forum?id=arr-{linked}"}},
+                )
+                # The linked ARR paper has its own independent number.
+                for number, linked in [(7, 42), (8, 7)]
+            ]
+
+        def _note_for_batch(self, note_id):
+            return SimpleNamespace(
+                id=note_id, number=int(note_id.split("-")[1]), readers=["everyone"], content={}, details={}
+            )
+
+    client = PublicCommitments()
+    gateway = OpenReviewGateway()
+    if expected:
+        assert [v.venueId for v in gateway.discover_venues(client, "~Test_SAC1")] == [venue]
+    snapshot = gateway.fetch_dashboard_snapshot(client, venue)
+    dashboard = build_dashboard_response(snapshot, venue)
+
+    assert [p.paperNumber for p in dashboard.papers] == expected
+    assert dashboard.paperAccessIssues == []
+    assert client.batch_requests == ([{"ids": ["arr-42"], "limit": 1}] if expected else [])
+    with ZipFile(BytesIO(build_dashboard_export_xlsx(dashboard))) as book:
+        sheet = ElementTree.fromstring(book.read("xl/worksheets/sheet1.xml"))
+        rows = sheet.findall(".//{*}row")[1:]
+        assert [int(row.findtext("{*}c/{*}v")) for row in rows] == expected
+
+
+@pytest.mark.parametrize(
+    ("roles", "assigned_to_me", "expected", "expected_tail"),
+    [
+        (["Area_Chairs"], True, [7], "~Test_SAC1"),
+        (["Area_Chairs"], False, [], "~Test_SAC1"),
+        (["Area_Chairs", "Commitment7/Area_Chair_ABC"], False, [7], None),
+        (["Senior_Area_Chairs"], False, [7, 8], None),
+        (["Area_Chairs", "Senior_Area_Chairs"], False, [7, 8], None),
+    ],
+)
+def test_commitment_venue_ac_uses_deployed_assignments_without_restricting_sacs_or_paper_groups(
+    roles, assigned_to_me, expected, expected_tail
+) -> None:
+    venue = "aclweb.org/ACL/2026/Conference"
+    invitation = f"{venue}/Area_Chairs/-/Assignment"
+    viewer = "~Test_SAC1"
+
+    class VenueChair(CommitmentBatchClient):
+        user = {"profile": {"id": viewer, "fullname": "Test SAC"}}
+
+        def get_group(self, group_id):
+            assert group_id == venue
+            return SimpleNamespace(content={
+                "submission_name": {"value": "Commitment"},
+                "area_chairs_assignment_id": {"value": invitation},
+                "sac_paper_assignments": {"value": False},
+            })
+
+        def get_all_groups(self, prefix, members):
+            assert prefix == venue and members == viewer
+            return [SimpleNamespace(id=f"{venue}/{role}") for role in roles]
+
+        def get_all_notes(self, invitation):
+            return [
+                SimpleNamespace(
+                    id=f"commitment-{number}", number=number, readers=[f"{venue}/Area_Chairs"],
+                    content={"paper_link": {"value": f"https://openreview.net/forum?id=arr-{number}"}},
+                )
+                for number in (7, 8)
+            ]
+
+        def get_all_edges(self, invitation, tail=None):
+            edge_requests.append((invitation, tail))
+            owners = {7: viewer if assigned_to_me else "~Other1", 8: "~Other2"}
+            return [
+                SimpleNamespace(head=f"commitment-{number}", tail=owner)
+                for number, owner in owners.items() if tail is None or owner == tail
+            ]
+
+        def _note_for_batch(self, note_id):
+            return SimpleNamespace(id=note_id, number=42, readers=["everyone"], content={}, details={})
+
+    edge_requests = []
+    client = VenueChair()
+    snapshot = OpenReviewGateway().fetch_dashboard_snapshot(client, venue)
+    dashboard = build_dashboard_response(snapshot, venue)
+    assert [paper.paperNumber for paper in dashboard.papers] == expected
+    assert edge_requests == [(invitation, expected_tail)]
+    assert [note for batch in client.batch_requests for note in batch["ids"]] == [
+        f"arr-{number}" for number in expected
+    ]
+    with ZipFile(BytesIO(build_dashboard_export_xlsx(dashboard))) as book:
+        sheet = ElementTree.fromstring(book.read("xl/worksheets/sheet1.xml"))
+        assert [int(row.findtext("{*}c/{*}v")) for row in sheet.findall(".//{*}row")[1:]] == expected
 
 
 def test_gateway_uses_venue_level_area_chair_membership_for_commitment_stage() -> None:

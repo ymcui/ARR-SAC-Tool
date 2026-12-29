@@ -7,7 +7,7 @@ import { DashboardShell } from "@/components/dashboard-shell";
 import * as progressPanel from "@/components/load-progress-panel";
 import * as format from "@/lib/format";
 import type { DashboardResponse, VenueOption } from "@/lib/types";
-import { GITHUB_CHANGELOG_URL, GITHUB_PACKAGE_URL, GITHUB_REPOSITORY_URL, LOCAL_APP_VERSION } from "@/lib/version";
+import { LATEST_VERSION_URL, GITHUB_REPOSITORY_URL, LOCAL_APP_VERSION } from "@/lib/version";
 
 function createResponse(data: unknown, ok = true, status = 200): Response {
   return {
@@ -21,7 +21,7 @@ function createFetchMock(...responses: Response[]) {
   const pendingResponses = [...responses];
 
   return vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
-    if (String(input) === GITHUB_PACKAGE_URL) {
+    if (String(input) === LATEST_VERSION_URL) {
       return createResponse({ version: "2.1.2" });
     }
 
@@ -35,7 +35,7 @@ function createFetchMock(...responses: Response[]) {
 }
 
 function appFetchCalls(fetchMock: ReturnType<typeof createFetchMock>) {
-  return fetchMock.mock.calls.filter(([input]) => String(input) !== GITHUB_PACKAGE_URL);
+  return fetchMock.mock.calls.filter(([input]) => String(input) !== LATEST_VERSION_URL);
 }
 
 function apiRequestPath(input: RequestInfo | URL | string): string {
@@ -439,7 +439,7 @@ describe("DashboardShell", () => {
     let resolveLogout!: (response: Response) => void;
     const pendingLogout = new Promise<Response>((resolve) => { resolveLogout = resolve; });
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
-      if (String(input) === GITHUB_PACKAGE_URL) return createResponse({ version: LOCAL_APP_VERSION });
+      if (String(input) === LATEST_VERSION_URL) return createResponse({ version: LOCAL_APP_VERSION });
       if (apiRequestPath(input) === "/api/session/venues") return pending;
       if (apiRequestPath(input) === "/api/session/logout") return pendingLogout;
       throw new Error(`Unexpected request: ${input}`);
@@ -516,6 +516,51 @@ describe("DashboardShell", () => {
     expect(dashboardUrl.searchParams.get("refresh")).toBe("0");
     expect(dashboardUrl.searchParams.get("loadId")).toBeTruthy();
     expect(window.sessionStorage.getItem("arr-sac-dashboard.venue")).toBe(march.venueId);
+  });
+
+  it("loads charts on demand, retries a failed import and reuses only the component across venues", async () => {
+    restoreViewer();
+    const fetchMock = createFetchMock(
+      discovery([march, acl]),
+      createResponse(dashboardFixture),
+      createResponse(commitmentDashboardFixture)
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const user = userEvent.setup();
+    const load = vi.fn(() => { throw new Error("Chart download failed"); });
+    const retryId = "00000000-0000-4000-8000-000000000001";
+    const retryModule = `/src/components/analytics-panel.tsx?retry=${retryId}`;
+    vi.doMock("@/components/analytics-panel", load);
+    try {
+      render(<DashboardShell />);
+      await user.click(await screen.findByRole("button", { name: /ARR 2026 March/i }));
+      const tab = await screen.findByRole("tab", { name: "Analytics" });
+      expect(load).not.toHaveBeenCalled();
+      await user.click(tab);
+      expect(await screen.findByRole("alert")).toHaveTextContent("Could not load analytics");
+
+      let finish!: () => void;
+      const pending = new Promise<void>((resolve) => { finish = resolve; });
+      vi.spyOn(window.crypto, "randomUUID").mockReturnValueOnce(retryId);
+      vi.doMock(retryModule, async () => {
+        await pending;
+        return { default: ({ venueStage }: { venueStage: string }) => <p>{venueStage} charts</p> };
+      });
+      await user.click(screen.getByRole("button", { name: "Retry" }));
+      expect(screen.getByText("Preparing analytics...")).toBeVisible();
+      finish();
+      expect(await screen.findByText("ARR Stage charts")).toBeVisible();
+      expect(load).toHaveBeenCalledTimes(1);
+      const menu = await openAccountMenu(user);
+      await user.click(within(menu).getByRole("button", { name: /ACL 2026/i }));
+      await screen.findByRole("tab", { name: "Recommendation" });
+      fireEvent.click(screen.getByRole("tab", { name: "Analytics" }));
+      expect(screen.getByText("Commitment Stage charts")).toBeVisible();
+      expect(appFetchCalls(fetchMock)).toHaveLength(3);
+    } finally {
+      vi.doUnmock("@/components/analytics-panel");
+      vi.doUnmock(retryModule);
+    }
   });
 
   it("restores the last successful venue and tab on reload, then refreshes in place", async () => {
@@ -645,7 +690,7 @@ describe("DashboardShell", () => {
     if (manual) window.sessionStorage.setItem("arr-sac-dashboard.manual-venue", acl.venueId);
     const loads: string[] = [];
     vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
-      if (String(input) === GITHUB_PACKAGE_URL) return createResponse({ version: LOCAL_APP_VERSION });
+      if (String(input) === LATEST_VERSION_URL) return createResponse({ version: LOCAL_APP_VERSION });
       const path = apiRequestPath(input);
       if (path === "/api/session/venues") return discovery(manual ? [march] : [march, acl]);
       if (path.startsWith("/api/dashboard/progress?")) throw new TypeError("Failed to fetch");
@@ -777,7 +822,7 @@ describe("DashboardShell", () => {
     });
     const fetchMock = vi.fn(async (input: RequestInfo | URL): Promise<Response> => {
       const url = String(input);
-      if (url === GITHUB_PACKAGE_URL) {
+      if (url === LATEST_VERSION_URL) {
         return createResponse({ version: "2.1.2" });
       }
       if (apiRequestPath(url) === "/api/session/venues") {
@@ -885,7 +930,7 @@ describe("DashboardShell", () => {
     expect(screen.queryByLabelText("0 comments")).not.toBeInTheDocument();
   });
 
-  it("uses the direct API origin for local dev pages instead of the Next rewrite proxy", async () => {
+  it("keeps credentials, venue discovery and dashboard requests on the page origin", async () => {
     const fetchMock = createFetchMock(
       createResponse(dashboardFixture.viewer),
       discovery(),
@@ -901,34 +946,29 @@ describe("DashboardShell", () => {
 
     expect(await screen.findByRole("button", { name: "42" })).toBeInTheDocument();
 
-    const requestUrls = appFetchCalls(fetchMock).map(([input]) => String(input));
-    expect(requestUrls[0]).toBe("http://127.0.0.1:8001/api/session/login");
-    expect(requestUrls[1]).toBe("http://127.0.0.1:8001/api/session/venues");
-    expect(requestUrls[2]).toContain("http://127.0.0.1:8001/api/dashboard?");
-    expect(requestUrls[2]).toContain("refresh=0");
+    const requests = appFetchCalls(fetchMock);
+    expect(requests[0][0]).toBe("/api/session/login");
+    expect(requests[1][0]).toBe("/api/session/venues");
+    expect(requests[2][0]).toMatch(/^\/api\/dashboard\?/);
+    expect(requests[2][0]).toContain("refresh=0");
+    for (const [, init] of requests) {
+      expect(init).toMatchObject({ mode: "same-origin", credentials: "include", cache: "no-store" });
+    }
   });
 
-  it("uses the runtime API origin provided by the server page for local pages", async () => {
-    const fetchMock = createFetchMock(
-      createResponse(dashboardFixture.viewer),
-      discovery(),
-      createResponse(dashboardFixture)
-    );
-
+  it("restores the session independently of the anonymous version check", async () => {
+    restoreViewer();
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      if (input === "/api/version/latest") return createResponse({ version: null });
+      if (input === "/api/session/venues") return discovery();
+      if (String(input).startsWith("/api/dashboard?")) return createResponse(dashboardFixture);
+      throw new Error(`Unexpected fetch call: ${String(input)}`);
+    });
     vi.stubGlobal("fetch", fetchMock);
-
-    render(<DashboardShell configuredApiOrigin="http://127.0.0.1:8124" />);
-
-    const user = userEvent.setup();
-    await signIn(user);
-
+    render(<DashboardShell />);
     expect(await screen.findByRole("button", { name: "42" })).toBeInTheDocument();
-
-    const requestUrls = appFetchCalls(fetchMock).map(([input]) => String(input));
-    expect(requestUrls[0]).toBe("http://127.0.0.1:8124/api/session/login");
-    expect(requestUrls[1]).toBe("http://127.0.0.1:8124/api/session/venues");
-    expect(requestUrls[2]).toContain("http://127.0.0.1:8124/api/dashboard?");
-    expect(requestUrls[2]).toContain("refresh=0");
+    expect(fetchMock).toHaveBeenCalledWith("/api/version/latest", { cache: "no-store", credentials: "omit" });
+    expect(screen.queryByText(/update available/i)).not.toBeInTheDocument();
   });
 
   it("recovers a refresh when the long dashboard request disconnects after the backend finishes", async () => {
@@ -954,7 +994,7 @@ describe("DashboardShell", () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
 
-      if (url === GITHUB_PACKAGE_URL) {
+      if (url === LATEST_VERSION_URL) {
         return createResponse({ version: "2.1.2" });
       }
 
@@ -1036,7 +1076,7 @@ describe("DashboardShell", () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
 
-      if (url === GITHUB_PACKAGE_URL) {
+      if (url === LATEST_VERSION_URL) {
         return createResponse({ version: "2.1.2" });
       }
 
@@ -1094,7 +1134,7 @@ describe("DashboardShell", () => {
     let dashboardCalls = 0;
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
-      if (url === GITHUB_PACKAGE_URL) {
+      if (url === LATEST_VERSION_URL) {
         return createResponse({ version: "2.1.2" });
       }
       if (apiRequestPath(url) === "/api/session/login") {
@@ -1138,7 +1178,7 @@ describe("DashboardShell", () => {
     const fetchMock = vi.fn(
       async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
         const url = String(input);
-        if (url === GITHUB_PACKAGE_URL) {
+        if (url === LATEST_VERSION_URL) {
           return createResponse({ version: "2.1.2" });
         }
         if (apiRequestPath(url) === "/api/session/login") {
@@ -1238,7 +1278,7 @@ describe("DashboardShell", () => {
     });
     const fetchMock = vi.fn(async (input: RequestInfo | URL): Promise<Response> => {
       const url = String(input);
-      if (url === GITHUB_PACKAGE_URL) {
+      if (url === LATEST_VERSION_URL) {
         return createResponse({ version: "2.1.2" });
       }
       if (apiRequestPath(url) === "/api/session/login") {
@@ -1302,7 +1342,7 @@ describe("DashboardShell", () => {
       const fetchMock = vi.fn(
         async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
           const url = String(input);
-          if (url === GITHUB_PACKAGE_URL) {
+          if (url === LATEST_VERSION_URL) {
             return createResponse({ version: "2.1.2" });
           }
           if (apiRequestPath(url) === "/api/session/login") {
@@ -1343,7 +1383,7 @@ describe("DashboardShell", () => {
       const fetchMock = vi.fn<typeof fetch>(
         async (input) => {
           const url = String(input);
-          if (url === GITHUB_PACKAGE_URL) {
+          if (url === LATEST_VERSION_URL) {
             return createResponse({ version: "2.1.2" });
           }
           if (apiRequestPath(url) === "/api/session/login") {
@@ -1382,7 +1422,7 @@ describe("DashboardShell", () => {
       const fetchMock = vi.fn(
         async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
           const url = String(input);
-          if (url === GITHUB_PACKAGE_URL) {
+          if (url === LATEST_VERSION_URL) {
             return createResponse({ version: "2.1.2" });
           }
           if (apiRequestPath(url) === "/api/session/login") {
@@ -1450,7 +1490,7 @@ describe("DashboardShell", () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
 
-      if (url === GITHUB_PACKAGE_URL) {
+      if (url === LATEST_VERSION_URL) {
         return createResponse({ version: "2.1.2" });
       }
 
@@ -1696,6 +1736,97 @@ describe("DashboardShell", () => {
     expect(apiRequestPath(appFetchCalls(fetchMock)[4][0])).toContain("refresh=1");
   });
 
+  it.each([400, 403, "recovery", "cache"] as const)("clears the displayed venue after a rejected refresh (%s)", async (status) => {
+    restoreViewer();
+    const detail = "Access to this venue was rejected.";
+    let loadId: string | null = null;
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), window.location.origin);
+      if (url.pathname === LATEST_VERSION_URL) return createResponse({ version: null });
+      if (url.pathname === "/api/session/venues") return discovery([acl]);
+      if (url.pathname === "/api/dashboard/progress") {
+        if (status === "cache") return createResponse({ venueId: acl.venueId, loadId, phase: "ready", done: true });
+        return createResponse({ venueId: acl.venueId, loadId, phase: "rejected", done: true, error: detail });
+      }
+      if (status === "cache" && loadId) return createResponse({ detail }, false, 400);
+      if (url.searchParams.get("refresh") === "0") return createResponse(commitmentDashboardFixture);
+      loadId = url.searchParams.get("loadId");
+      if (status === "recovery" || status === "cache") throw new TypeError("Failed to fetch");
+      return createResponse({ detail }, false, status);
+    });
+    render(<DashboardShell />);
+    const user = userEvent.setup();
+    expect(await screen.findByRole("button", { name: "Export XLSX" })).toBeVisible();
+    await openAccountMenu(user);
+    await user.click(screen.getByRole("button", { name: "Load / Refresh" }));
+    expect(await screen.findByRole("region", { name: "Choose a venue" })).toHaveTextContent(detail);
+    expect(screen.queryByRole("button", { name: "Export XLSX" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "42" })).not.toBeInTheDocument();
+    expect(window.sessionStorage.getItem("arr-sac-dashboard.venue")).toBeNull();
+    expect(window.sessionStorage.getItem("arr-sac-dashboard.tab")).toBeNull();
+    expect(window.sessionStorage.getItem("arr-sac-dashboard.viewer")).not.toBeNull();
+  });
+
+  it.each([
+    { status: 400, signInAgain: false },
+    { status: 403, signInAgain: true }
+  ])("ignores a delayed cache rejection after logout (sign in again = $signInAgain)", async ({ status, signInAgain }) => {
+    restoreViewer();
+    const viewerKey = "arr-sac-dashboard.viewer";
+    const nextViewer = { id: "~Other1", fullname: "Other SAC" };
+    let loadId: string | null = null;
+    let deny!: (response: Response) => void;
+    let finish!: (response: Response) => void;
+    let signedOut = false;
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), window.location.origin);
+      if (url.pathname === LATEST_VERSION_URL) return createResponse({ version: null });
+      if (url.pathname === "/api/session/venues") return signedOut ? discovery([march], nextViewer) : discovery([acl]);
+      if (url.pathname === "/api/session/logout") {
+        signedOut = true;
+        return createResponse({ status: "ok" });
+      }
+      if (url.pathname === "/api/session/login") return createResponse(nextViewer);
+      if (url.pathname === "/api/dashboard/progress") {
+        return createResponse({ venueId: acl.venueId, loadId, phase: "ready", done: true });
+      }
+      if (signedOut) return new Promise<Response>((resolve) => { finish = resolve; });
+      if (url.searchParams.get("refresh") === "1") {
+        loadId = url.searchParams.get("loadId");
+        throw new TypeError("Failed to fetch");
+      }
+      if (loadId) return new Promise<Response>((resolve) => { deny = resolve; });
+      return createResponse(commitmentDashboardFixture);
+    });
+    render(<DashboardShell />);
+    const user = userEvent.setup();
+    await screen.findByRole("button", { name: "Export XLSX" });
+    await openAccountMenu(user);
+    await user.click(screen.getByRole("button", { name: "Load / Refresh" }));
+    await waitFor(() => expect(deny).toBeDefined());
+    await openAccountMenu(user);
+    await user.click(screen.getByRole("button", { name: "Logout" }));
+    await user.click(screen.getByRole("button", { name: "Confirm logout" }));
+    await screen.findByRole("region", { name: "Sign in" });
+    expect(window.sessionStorage.getItem(viewerKey)).toBeNull();
+
+    if (signInAgain) {
+      await signIn(user);
+      await waitFor(() => expect(finish).toBeDefined());
+    }
+    await act(async () => { deny(createResponse({ detail: "Old venue denied." }, false, status)); });
+    expect(screen.queryByText("Old venue denied.")).not.toBeInTheDocument();
+    if (signInAgain) {
+      expect(window.sessionStorage.getItem(viewerKey)).toBe(JSON.stringify(nextViewer));
+      expect(screen.queryByRole("region", { name: "Choose a venue" })).not.toBeInTheDocument();
+      await act(async () => { finish(createResponse({ ...dashboardFixture, viewer: nextViewer })); });
+      expect(screen.getByRole("button", { name: "42" })).toBeVisible();
+    } else {
+      expect(window.sessionStorage.getItem(viewerKey)).toBeNull();
+      expect(screen.getByRole("region", { name: "Sign in" })).toBeVisible();
+    }
+  });
+
   it("keeps the client session when logout fails and requires confirmation again on retry", async () => {
     const fetchMock = createFetchMock(
       createResponse(dashboardFixture.viewer),
@@ -1756,7 +1887,7 @@ describe("DashboardShell", () => {
     expect(window.sessionStorage.getItem("arr-sac-dashboard.viewer")).toBeNull();
     expect(window.sessionStorage.getItem("arr-sac-dashboard.venue")).toBeNull();
     expect(appFetchCalls(fetchMock)).toHaveLength(4);
-    expect(apiRequestPath(appFetchCalls(fetchMock)[3][0])).toBe("/api/session/logout");
+    expect(appFetchCalls(fetchMock)[3][0]).toBe("/api/session/logout");
   });
 
   it("adds Recommendation after Papers and omits ARR-only tabs for commitment dashboards", async () => {
@@ -1843,12 +1974,64 @@ describe("DashboardShell", () => {
       vi.setSystemTime(new Date(2026, 11, 29, 0, 5));
       await user.click(screen.getByRole("button", { name: "Export XLSX" }));
       await waitFor(() => expect(downloads).toEqual(["ACL_2026_Main_Papers_2026-12-29.xlsx"]));
-      expect(apiRequestPath(appFetchCalls(fetchMock)[3][0])).toBe(
+      expect(appFetchCalls(fetchMock)[3][0]).toBe(
         `/api/dashboard/export?venueId=${encodeURIComponent(venue.venueId)}`
       );
+      expect(appFetchCalls(fetchMock)[3][1]?.headers).toEqual({ "If-Match": `"${batch.venue.lastSyncedAt}"` });
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("binds export to the visible snapshot after a lost refresh and switches only after a successful reload", async () => {
+    restoreViewer();
+    const oldBatch = commitmentDashboardFixture;
+    const updated = {
+      ...oldBatch,
+      venue: { ...oldBatch.venue, lastSyncedAt: "2026-04-23T12:05:00.000Z" },
+      papers: [{ ...oldBatch.papers[0], paperNumber: 97 }]
+    };
+    const conflict = "The workspace has changed. Use Load / Refresh before exporting.";
+    const requests: string[] = [];
+    let loads = 0;
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init: RequestInit) => {
+      const url = new URL(String(input), window.location.origin);
+      if (url.pathname === LATEST_VERSION_URL) return createResponse({ version: null });
+      if (url.pathname === "/api/session/venues") return discovery([acl]);
+      if (url.pathname === "/api/dashboard/export") {
+        const snapshot = new Headers(init.headers).get("If-Match") ?? "";
+        requests.push(snapshot);
+        return snapshot === `"${updated.venue.lastSyncedAt}"`
+          ? new Response("updated workbook")
+          : createResponse({ detail: conflict }, false, 412);
+      }
+      if (url.pathname === "/api/dashboard") {
+        loads++;
+        if (loads === 1) return createResponse(oldBatch);
+        if (loads === 3) return createResponse(updated);
+      }
+      throw new TypeError("Failed to fetch");
+    });
+    vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:workbook");
+    vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+    const download = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    render(<DashboardShell />);
+    const user = userEvent.setup();
+    await screen.findByRole("button", { name: "42" });
+    await openAccountMenu(user);
+    await user.click(screen.getByRole("button", { name: "Load / Refresh" }));
+    await screen.findByText(/connection was interrupted/i);
+    expect(screen.getByRole("button", { name: "42" })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Export XLSX" }));
+    expect(await screen.findByText(conflict)).toBeVisible();
+    expect(download).not.toHaveBeenCalled();
+    await openAccountMenu(user);
+    await user.click(screen.getByRole("button", { name: "Load / Refresh" }));
+    expect(await screen.findByRole("button", { name: "97" })).toBeVisible();
+    expect(screen.queryByText(conflict)).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Export XLSX" }));
+    await waitFor(() => expect(download).toHaveBeenCalledTimes(1));
+    expect(requests).toEqual([`"${oldBatch.venue.lastSyncedAt}"`, `"${updated.venue.lastSyncedAt}"`]);
   });
 
   it("clears an export error after successfully refreshing the same venue", async () => {
@@ -1931,9 +2114,9 @@ describe("DashboardShell", () => {
     expect(screen.queryByRole("button", { name: /reopen access warning/i })).not.toBeInTheDocument();
   });
 
-  it("shows an update notice when GitHub has a newer version", async () => {
+  it("shows an update notice for a newer published version", async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
-      if (String(input) === GITHUB_PACKAGE_URL) {
+      if (String(input) === LATEST_VERSION_URL) {
         return createResponse({ version: "99.0.0" });
       }
 
@@ -1947,7 +2130,7 @@ describe("DashboardShell", () => {
       await screen.findByRole("link", {
         name: /update available: local version v.+latest version v99\.0\.0/i
       })
-    ).toHaveAttribute("href", GITHUB_CHANGELOG_URL);
+    ).toHaveAttribute("href", "https://github.com/ymcui/ARR-SAC-Tool/releases/tag/v99.0.0");
     expect(screen.getByText("Update available: v99.0.0")).toBeInTheDocument();
   });
 });

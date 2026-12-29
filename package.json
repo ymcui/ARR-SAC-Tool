@@ -1,28 +1,27 @@
 {
   "name": "arr-sac-dashboard",
-  "version": "3.0.0",
+  "version": "4.0.0",
   "private": true,
   "scripts": {
     "predev": "node scripts/ensure-api-env.mjs",
     "dev": "node scripts/dev.mjs",
     "prestart": "node scripts/ensure-api-env.mjs",
-    "start": "node scripts/start.mjs",
+    "start": "node scripts/run-api-python.mjs -m arr_sac_tool --no-browser --static-dir apps/web/dist",
     "predev:api": "node scripts/ensure-api-env.mjs",
-    "dev:api": "node scripts/run-api-python.mjs -m uvicorn app.main:app --app-dir apps/api --host 127.0.0.1 --port 8001 --reload",
+    "dev:api": "node scripts/run-api-python.mjs -m uvicorn arr_sac_tool.main:create_app --factory --host 127.0.0.1 --port 8001 --reload --reload-dir apps/api",
     "dev:web": "npm run dev --workspace @arr-sac/web",
     "build": "npm run build --workspace @arr-sac/web",
+    "build:wheel": "npm run build && node scripts/ensure-api-env.mjs && node scripts/run-api-python.mjs -m build --wheel",
+    "build:dist": "npm run build && node scripts/ensure-api-env.mjs && node scripts/run-api-python.mjs -m build",
     "test": "npm run test:scripts && npm run test:api && npm run test:web",
     "test:api": "node scripts/ensure-api-env.mjs && node scripts/run-api-python.mjs -m pytest apps/api/tests",
     "test:scripts": "node --test scripts/process-tree.test.mjs scripts/npm-invocation.test.mjs",
     "test:web": "npm run test --workspace @arr-sac/web -- --run"
   },
-  "devDependencies": {
-    "concurrently": "^9.2.1"
-  },
   "workspaces": [
     "apps/web"
   ],
   "engines": {
-    "node": ">=20.19.0"
+    "node": "^20.19.0 || ^22.12.0 || >=24.0.0"
   }
 }

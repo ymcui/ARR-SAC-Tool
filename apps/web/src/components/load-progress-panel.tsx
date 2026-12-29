@@ -20,6 +20,7 @@ export function formatLoadPhase(phase: string) {
       replies: "Replies",
       papers: "Paper scan",
       groups: "Assignment groups",
+      contacts: "Area chair contacts",
       build: "Workspace build",
       ready: "Ready",
       error: "Error"

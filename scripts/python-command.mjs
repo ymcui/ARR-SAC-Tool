@@ -1,5 +1,12 @@
 import { join } from "node:path";
 
+// OpenReview's SDK can otherwise sign in before the form credentials are sent.
+export function dashboardEnvironment(env = process.env) {
+  return Object.fromEntries(
+    Object.entries(env).filter(([key]) => !/^OPENREVIEW_(USERNAME|PASSWORD)$/i.test(key))
+  );
+}
+
 export function managedVenvPython(root = process.cwd()) {
   return process.platform === "win32"
     ? join(root, ".venv", "Scripts", "python.exe")
