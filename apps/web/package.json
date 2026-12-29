@@ -1,16 +1,15 @@
 {
   "name": "@arr-sac/web",
-  "version": "3.0.0",
+  "version": "4.0.0",
   "private": true,
+  "type": "module",
   "scripts": {
-    "dev": "next dev --port 8000",
-    "build": "next build",
-    "start": "next start",
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
     "test": "vitest"
   },
   "dependencies": {
     "@heroicons/react": "^2.2.0",
-    "next": "^16.4.6",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
     "react-markdown": "^10.1.0",
@@ -24,8 +23,10 @@
     "@types/node": "latest",
     "@types/react": "latest",
     "@types/react-dom": "latest",
+    "@vitejs/plugin-react": "^6.4.0",
     "jsdom": "latest",
     "typescript": "latest",
+    "vite": "^8.0.9",
     "vitest": "latest"
   }
 }

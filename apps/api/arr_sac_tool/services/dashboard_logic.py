@@ -6,7 +6,7 @@ from collections import Counter, defaultdict
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict, Iterable, List, Optional
 
-from app.schemas import (
+from arr_sac_tool.schemas import (
     AlertGroup,
     AlertRecord,
     AnalyticsInfo,
@@ -107,11 +107,10 @@ def build_dashboard_response(
     withdrawn_papers.sort(key=lambda item: item.paperNumber)
     logger.warning(
         (
-            "Dashboard build phase normalize_papers completed in %.2fs for %s: "
+            "Dashboard build phase normalize_papers completed in %.2fs: "
             "submissions=%s papers=%s withdrawn_papers=%s scanned_replies=%s comment_entries=%s"
         ),
         time.perf_counter() - normalize_started_at,
-        viewer.id,
         len(submissions),
         len(papers),
         len(withdrawn_papers),
@@ -129,11 +128,10 @@ def build_dashboard_response(
     alert_count = sum(_count_alert_declarations(group.items) for group in alert_groups)
     logger.warning(
         (
-            "Dashboard build phase assemble_views completed in %.2fs for %s: "
+            "Dashboard build phase assemble_views completed in %.2fs: "
             "ac_records=%s comment_groups=%s comments=%s alert_groups=%s alerts=%s"
         ),
         time.perf_counter() - assemble_started_at,
-        viewer.id,
         len(area_chair_records),
         len(comment_groups),
         comment_count,
@@ -169,11 +167,10 @@ def build_dashboard_response(
     )
     logger.warning(
         (
-            "Dashboard response build completed in %.2fs for %s: "
+            "Dashboard response build completed in %.2fs: "
             "papers=%s area_chairs=%s withdrawn_papers=%s comment_groups=%s comments=%s alert_groups=%s alerts=%s"
         ),
         time.perf_counter() - build_started_at,
-        viewer.id,
         len(papers),
         len(area_chair_records),
         len(withdrawn_papers),

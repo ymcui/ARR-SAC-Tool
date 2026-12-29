@@ -1,5 +1,3 @@
-"use client";
-
 import type { FocusEvent, KeyboardEvent, Ref } from "react";
 import { useState } from "react";
 

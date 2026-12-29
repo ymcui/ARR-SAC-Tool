@@ -1,7 +1,5 @@
-"use client";
-
 import { ArrowDownTrayIcon, ArrowTopRightOnSquareIcon } from "@heroicons/react/24/outline";
-import { Fragment, memo, useDeferredValue, useMemo, useState } from "react";
+import { memo, useCallback, useDeferredValue, useMemo, useState } from "react";
 
 import { EmptyState } from "@/components/empty-state";
 import { arrPaperMetrics, commitmentPaperMetrics } from "@/components/papers-summary";
@@ -154,7 +152,11 @@ function headerAriaSort(column: SortColumn, sortColumn: SortColumn, sortDirectio
   return sortDirection === "asc" ? "ascending" : "descending";
 }
 
-function WithdrawnPapersPanel({ withdrawnPapers }: { withdrawnPapers: WithdrawnPaperRecord[] }) {
+const WithdrawnPapersPanel = memo(function WithdrawnPapersPanel({
+  withdrawnPapers
+}: {
+  withdrawnPapers: WithdrawnPaperRecord[];
+}) {
   if (withdrawnPapers.length === 0) {
     return null;
   }
@@ -218,7 +220,7 @@ function WithdrawnPapersPanel({ withdrawnPapers }: { withdrawnPapers: WithdrawnP
       </div>
     </section>
   );
-}
+});
 
 function ExportButton({
   exportError,
@@ -247,6 +249,210 @@ function ExportButton({
   );
 }
 
+function paperColumnClass(column: SortColumn, isCommitmentStage: boolean, emphasizePriority = false) {
+  const leftAligned =
+    column === "paperNumber" ||
+    column === "areaChair" ||
+    column === "paperType" ||
+    (column === "overallAssessment" && !isCommitmentStage);
+  const isPriorityColumn =
+    emphasizePriority && (column === "metaReviewScore" || column === "overallAssessment");
+
+  return joinClasses(
+    leftAligned ? "papers-table-column-text" : "papers-table-column-center",
+    isPriorityColumn && "papers-table-column-priority"
+  );
+}
+
+const PaperRow = memo(function PaperRow({
+  paper,
+  expanded,
+  isCommitmentStage,
+  tableColumnCount,
+  onToggle
+}: {
+  paper: PaperRecord;
+  expanded: boolean;
+  isCommitmentStage: boolean;
+  tableColumnCount: number;
+  onToggle: (paperId: string) => void;
+}) {
+  const metaReviewText = expanded ? paper.metaReviewText.trim() : "";
+
+  function cellClass(column: SortColumn) {
+    return paperColumnClass(column, isCommitmentStage, true);
+  }
+
+  return (
+    <>
+      <tr
+        aria-expanded={expanded}
+        className={joinClasses("clickable-row", expanded && "expanded")}
+        onClick={() => onToggle(paper.paperId)}
+        onKeyDown={(event) => {
+          if (event.target !== event.currentTarget) {
+            return;
+          }
+          if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault();
+            onToggle(paper.paperId);
+          }
+        }}
+        tabIndex={0}
+      >
+        <td className={cellClass("paperNumber")} data-column="paperNumber">
+          <button
+            aria-expanded={expanded}
+            className="row-toggle"
+            onClick={(event) => {
+              event.stopPropagation();
+              onToggle(paper.paperId);
+            }}
+            type="button"
+          >
+            <strong>{paper.paperNumber}</strong>
+          </button>
+        </td>
+        {isCommitmentStage ? (
+          <>
+            <td className={cellClass("paperType")} data-column="paperType">
+              {paper.paperType || "Unspecified"}
+            </td>
+            <td className={cellClass("resubmission")} data-column="resubmission">
+              <TableBooleanIcon label="Resubmission" value={paper.resubmission} />
+            </td>
+            <td className={cellClass("preprint")} data-column="preprint">
+              <TableBooleanIcon label="Pre-print" value={paper.preprint} />
+            </td>
+            <td className={cellClass("hasConfidential")} data-column="hasConfidential">
+              <TableBooleanIcon label="Has confidential" value={paper.hasConfidential} />
+            </td>
+            <td className={cellClass("issueReport")} data-column="issueReport">
+              <TableBooleanIcon label="Issue report" value={paper.issueReport} />
+            </td>
+            <td className={cellClass("soundnessScore")} data-column="soundnessScore">
+              {formatScore(paper.soundnessScore.average)}
+            </td>
+            <td className={cellClass("excitementScore")} data-column="excitementScore">
+              {formatScore(paper.excitementScore.average)}
+            </td>
+            <td className={cellClass("reviewerConfidence")} data-column="reviewerConfidence">
+              {formatScore(paper.reviewerConfidence.average)}
+            </td>
+            <td
+              className={cellClass("overallAssessment")}
+              data-column="overallAssessment"
+            >
+              {formatScore(paper.overallAssessment.average)}
+            </td>
+            <td className={cellClass("metaReviewScore")} data-column="metaReviewScore">
+              {metaReviewCell(paper.metaReviewScore)}
+            </td>
+          </>
+        ) : (
+          <>
+            <td className={cellClass("areaChair")} data-column="areaChair">
+              {paper.areaChair}
+            </td>
+            <td className={cellClass("paperType")} data-column="paperType">
+              {paper.paperType || "Unspecified"}
+            </td>
+            <td className={cellClass("reviews")} data-column="reviews">
+              {formatCountPair(paper.completedReviews, paper.expectedReviews)}
+            </td>
+            <td className={cellClass("readyForRebuttal")} data-column="readyForRebuttal">
+              <TableBooleanIcon label="Ready" value={paper.readyForRebuttal} />
+            </td>
+            <td
+              className={cellClass("authorResponseReady")}
+              data-column="authorResponseReady"
+            >
+              <TableBooleanIcon label="Responses" value={paper.authorResponseReady} />
+            </td>
+            <td className={cellClass("acChecklistReady")} data-column="acChecklistReady">
+              <TableBooleanIcon label="Checklist" value={paper.acChecklistReady} />
+            </td>
+            <td className={cellClass("metaReviewScore")} data-column="metaReviewScore">
+              {metaReviewCell(paper.metaReviewScore)}
+            </td>
+            <td
+              className={cellClass("overallAssessment")}
+              data-column="overallAssessment"
+            >
+              {formatScoreSummary(paper.overallAssessment)}
+            </td>
+          </>
+        )}
+      </tr>
+
+      {expanded ? (
+        <tr className="detail-row">
+          <td colSpan={tableColumnCount}>
+            <div className="collapsible-shell">
+              <div className="collapsible-inner">
+                <div className="detail-panel-content paper-detail-grid">
+                  <div className="paper-detail-title">
+                    <div className="paper-detail-title-copy">
+                      <span className="score-label">Paper title</span>
+                      <h3>{paper.paperTitle?.trim() || `Paper ${paper.paperNumber}`}</h3>
+                    </div>
+                    <a
+                      className="secondary-button paper-detail-openreview"
+                      href={paper.forumUrl}
+                      rel="noreferrer"
+                      target="_blank"
+                    >
+                      Open in OpenReview
+                      <ArrowTopRightOnSquareIcon
+                        aria-hidden="true"
+                        className="paper-detail-openreview-icon"
+                      />
+                    </a>
+                  </div>
+
+                  <div className="paper-detail-body">
+                    <div className="detail-stack paper-detail-scores">
+                      <h3>Reviewer score breakdown</h3>
+                      {scoreBlock("Confidence", paper, "reviewerConfidence")}
+                      {scoreBlock("Soundness", paper, "soundnessScore")}
+                      {scoreBlock("Excitement", paper, "excitementScore")}
+                      {scoreBlock("Overall", paper, "overallAssessment")}
+                    </div>
+
+                    <section className="paper-meta-review">
+                      <div className="paper-meta-review-header">
+                        <h3>Meta-review</h3>
+                        <span
+                          aria-label={`Meta-review score ${formatScore(paper.metaReviewScore)}`}
+                          className="paper-meta-review-score"
+                        >
+                          Score {formatScore(paper.metaReviewScore)}
+                        </span>
+                      </div>
+                      <div
+                        aria-label={`Meta-review for paper ${paper.paperNumber}`}
+                        aria-readonly="true"
+                        className={joinClasses(
+                          "paper-meta-review-copy",
+                          !metaReviewText && "empty"
+                        )}
+                        role="textbox"
+                        tabIndex={metaReviewText ? 0 : undefined}
+                      >
+                        {metaReviewText || "No meta-review text is available."}
+                      </div>
+                    </section>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </td>
+        </tr>
+      ) : null}
+    </>
+  );
+});
+
 export const PapersPanel = memo(function PapersPanel({
   exportError,
   isExporting,
@@ -270,7 +476,6 @@ export const PapersPanel = memo(function PapersPanel({
   const activeSortColumn = sortDefinitions.some((definition) => definition.column === sortColumn)
     ? sortColumn
     : "paperNumber";
-  const tableColumnCount = sortDefinitions.length;
 
   const filteredPapers = useMemo(
     () =>
@@ -393,24 +598,9 @@ export const PapersPanel = memo(function PapersPanel({
     [filteredPapers, isCommitmentStage]
   );
 
-  function paperColumnClass(column: SortColumn, emphasizePriority = false) {
-    const leftAligned =
-      column === "paperNumber" ||
-      column === "areaChair" ||
-      column === "paperType" ||
-      (column === "overallAssessment" && !isCommitmentStage);
-    const isPriorityColumn =
-      emphasizePriority && (column === "metaReviewScore" || column === "overallAssessment");
-
-    return joinClasses(
-      leftAligned ? "papers-table-column-text" : "papers-table-column-center",
-      isPriorityColumn && "papers-table-column-priority"
-    );
-  }
-
-  function togglePaperDetails(paperId: string) {
+  const togglePaperDetails = useCallback((paperId: string) => {
     setExpandedPaperId((currentPaperId) => (currentPaperId === paperId ? null : paperId));
-  }
+  }, []);
 
   return (
     <>
@@ -471,7 +661,7 @@ export const PapersPanel = memo(function PapersPanel({
                     return (
                       <th
                         aria-sort={headerAriaSort(definition.column, activeSortColumn, sortDirection)}
-                        className={paperColumnClass(definition.column)}
+                        className={paperColumnClass(definition.column, isCommitmentStage)}
                         data-column={definition.column}
                         key={definition.column}
                         scope="col"
@@ -497,179 +687,16 @@ export const PapersPanel = memo(function PapersPanel({
                 </tr>
               </thead>
               <tbody>
-                {filteredPapers.map((paper) => {
-                  const expanded = expandedPaperId === paper.paperId;
-                  const displayTitle = (paper.paperTitle || "").trim() || `Paper ${paper.paperNumber}`;
-                  const metaReviewText = paper.metaReviewText.trim();
-                  return (
-                    <Fragment key={paper.paperId}>
-                      <tr
-                        aria-expanded={expanded}
-                        className={joinClasses("clickable-row", expanded && "expanded")}
-                        onClick={() => togglePaperDetails(paper.paperId)}
-                        onKeyDown={(event) => {
-                          if (event.target !== event.currentTarget) {
-                            return;
-                          }
-                          if (event.key === "Enter" || event.key === " ") {
-                            event.preventDefault();
-                            togglePaperDetails(paper.paperId);
-                          }
-                        }}
-                        tabIndex={0}
-                      >
-                        <td className={paperColumnClass("paperNumber")} data-column="paperNumber">
-                          <button
-                            aria-expanded={expanded}
-                            className="row-toggle"
-                            onClick={(event) => {
-                              event.stopPropagation();
-                              togglePaperDetails(paper.paperId);
-                            }}
-                            type="button"
-                          >
-                            <strong>{paper.paperNumber}</strong>
-                          </button>
-                        </td>
-                        {isCommitmentStage ? (
-                          <>
-                            <td className={paperColumnClass("paperType")} data-column="paperType">
-                              {paper.paperType || "Unspecified"}
-                            </td>
-                            <td className={paperColumnClass("resubmission")} data-column="resubmission">
-                              <TableBooleanIcon label="Resubmission" value={paper.resubmission} />
-                            </td>
-                            <td className={paperColumnClass("preprint")} data-column="preprint">
-                              <TableBooleanIcon label="Pre-print" value={paper.preprint} />
-                            </td>
-                            <td className={paperColumnClass("hasConfidential")} data-column="hasConfidential">
-                              <TableBooleanIcon label="Has confidential" value={paper.hasConfidential} />
-                            </td>
-                            <td className={paperColumnClass("issueReport")} data-column="issueReport">
-                              <TableBooleanIcon label="Issue report" value={paper.issueReport} />
-                            </td>
-                            <td className={paperColumnClass("soundnessScore")} data-column="soundnessScore">
-                              {formatScore(paper.soundnessScore.average)}
-                            </td>
-                            <td className={paperColumnClass("excitementScore")} data-column="excitementScore">
-                              {formatScore(paper.excitementScore.average)}
-                            </td>
-                            <td className={paperColumnClass("reviewerConfidence")} data-column="reviewerConfidence">
-                              {formatScore(paper.reviewerConfidence.average)}
-                            </td>
-                            <td
-                              className={paperColumnClass("overallAssessment", true)}
-                              data-column="overallAssessment"
-                            >
-                              {formatScore(paper.overallAssessment.average)}
-                            </td>
-                            <td className={paperColumnClass("metaReviewScore", true)} data-column="metaReviewScore">
-                              {metaReviewCell(paper.metaReviewScore)}
-                            </td>
-                          </>
-                        ) : (
-                          <>
-                            <td className={paperColumnClass("areaChair")} data-column="areaChair">
-                              {paper.areaChair}
-                            </td>
-                            <td className={paperColumnClass("paperType")} data-column="paperType">
-                              {paper.paperType || "Unspecified"}
-                            </td>
-                            <td className={paperColumnClass("reviews")} data-column="reviews">
-                              {formatCountPair(paper.completedReviews, paper.expectedReviews)}
-                            </td>
-                            <td className={paperColumnClass("readyForRebuttal")} data-column="readyForRebuttal">
-                              <TableBooleanIcon label="Ready" value={paper.readyForRebuttal} />
-                            </td>
-                            <td
-                              className={paperColumnClass("authorResponseReady")}
-                              data-column="authorResponseReady"
-                            >
-                              <TableBooleanIcon label="Responses" value={paper.authorResponseReady} />
-                            </td>
-                            <td className={paperColumnClass("acChecklistReady")} data-column="acChecklistReady">
-                              <TableBooleanIcon label="Checklist" value={paper.acChecklistReady} />
-                            </td>
-                            <td className={paperColumnClass("metaReviewScore", true)} data-column="metaReviewScore">
-                              {metaReviewCell(paper.metaReviewScore)}
-                            </td>
-                            <td
-                              className={paperColumnClass("overallAssessment", true)}
-                              data-column="overallAssessment"
-                            >
-                              {formatScoreSummary(paper.overallAssessment)}
-                            </td>
-                          </>
-                        )}
-                      </tr>
-
-                      {expanded ? (
-                        <tr className="detail-row" key={`${paper.paperId}-detail`}>
-                          <td colSpan={tableColumnCount}>
-                            <div className="collapsible-shell">
-                              <div className="collapsible-inner">
-                                <div className="detail-panel-content paper-detail-grid">
-                                  <div className="paper-detail-title">
-                                    <div className="paper-detail-title-copy">
-                                      <span className="score-label">Paper title</span>
-                                      <h3>{displayTitle}</h3>
-                                    </div>
-                                    <a
-                                      className="secondary-button paper-detail-openreview"
-                                      href={paper.forumUrl}
-                                      rel="noreferrer"
-                                      target="_blank"
-                                    >
-                                      Open in OpenReview
-                                      <ArrowTopRightOnSquareIcon
-                                        aria-hidden="true"
-                                        className="paper-detail-openreview-icon"
-                                      />
-                                    </a>
-                                  </div>
-
-                                  <div className="paper-detail-body">
-                                    <div className="detail-stack paper-detail-scores">
-                                      <h3>Reviewer score breakdown</h3>
-                                      {scoreBlock("Confidence", paper, "reviewerConfidence")}
-                                      {scoreBlock("Soundness", paper, "soundnessScore")}
-                                      {scoreBlock("Excitement", paper, "excitementScore")}
-                                      {scoreBlock("Overall", paper, "overallAssessment")}
-                                    </div>
-
-                                    <section className="paper-meta-review">
-                                      <div className="paper-meta-review-header">
-                                        <h3>Meta-review</h3>
-                                        <span
-                                          aria-label={`Meta-review score ${formatScore(paper.metaReviewScore)}`}
-                                          className="paper-meta-review-score"
-                                        >
-                                          Score {formatScore(paper.metaReviewScore)}
-                                        </span>
-                                      </div>
-                                      <div
-                                        aria-label={`Meta-review for paper ${paper.paperNumber}`}
-                                        aria-readonly="true"
-                                        className={joinClasses(
-                                          "paper-meta-review-copy",
-                                          !metaReviewText && "empty"
-                                        )}
-                                        role="textbox"
-                                        tabIndex={metaReviewText ? 0 : undefined}
-                                      >
-                                        {metaReviewText || "No meta-review text is available."}
-                                      </div>
-                                    </section>
-                                  </div>
-                                </div>
-                              </div>
-                            </div>
-                          </td>
-                        </tr>
-                      ) : null}
-                    </Fragment>
-                  );
-                })}
+                {filteredPapers.map((paper) => (
+                  <PaperRow
+                    key={paper.paperId}
+                    paper={paper}
+                    expanded={expandedPaperId === paper.paperId}
+                    isCommitmentStage={isCommitmentStage}
+                    tableColumnCount={sortDefinitions.length}
+                    onToggle={togglePaperDetails}
+                  />
+                ))}
               </tbody>
             </table>
           </div>

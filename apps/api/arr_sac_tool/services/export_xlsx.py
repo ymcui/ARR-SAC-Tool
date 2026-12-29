@@ -6,10 +6,11 @@ from io import BytesIO
 from typing import Any, Iterable, List, Sequence
 from xml.sax.saxutils import escape
 
-from app.schemas import DashboardResponse, PaperRecord
+from arr_sac_tool.schemas import DashboardResponse, PaperRecord
 
 XLSX_MEDIA_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 MAX_EXCEL_CELL_CHARS = 32767
+_INVALID_XML_CHARACTERS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]")
 
 
 def build_dashboard_export_xlsx(dashboard: DashboardResponse) -> bytes:
@@ -348,17 +349,7 @@ def _clean_xml_text(value: str) -> str:
     if len(value) > MAX_EXCEL_CELL_CHARS:
         value = value[: MAX_EXCEL_CELL_CHARS - 12] + " [truncated]"
 
-    return "".join(character for character in value if _is_valid_xml_character(character))
-
-
-def _is_valid_xml_character(character: str) -> bool:
-    codepoint = ord(character)
-    return (
-        codepoint in {0x09, 0x0A, 0x0D}
-        or 0x20 <= codepoint <= 0xD7FF
-        or 0xE000 <= codepoint <= 0xFFFD
-        or 0x10000 <= codepoint <= 0x10FFFF
-    )
+    return _INVALID_XML_CHARACTERS.sub("", value)
 
 
 def _content_types_xml() -> str:

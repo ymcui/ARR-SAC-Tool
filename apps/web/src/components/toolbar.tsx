@@ -1,5 +1,3 @@
-"use client";
-
 import { ExclamationTriangleIcon } from "@heroicons/react/20/solid";
 
 import { AccountMenu } from "@/components/account-menu";

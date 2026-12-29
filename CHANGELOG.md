@@ -2,6 +2,28 @@
 
 All notable user-facing changes are documented here.
 
+## [4.0.0] - 2026-12-29
+
+ARR SAC Tool v4.0.0 ships as a Python wheel with the web interface included. No Node.js, npm, or Git required.
+
+### What's new
+
+- The dashboard runs directly in Colab without a public tunnel.
+- **Update available** links to the latest GitHub release.
+- ARR now lists the numbers of assigned papers missing from the OpenReview response.
+
+### Reliability improvements
+
+- Corrected commitment-stage paper lists for both named and anonymous chair groups, including when the last paper assigned to an area chair is reassigned.
+- Excel export prompts you to refresh if another tab or an interrupted request updated the data.
+- Signing out or switching accounts now prevents late responses from restoring the previous workspace.
+- If charts fail to load, **Retry** downloads them again without leaving the Analytics tab.
+- ARR papers remain available if the area chair contact lookup times out.
+
+### Moving from v3.x
+
+Use `arr-sac-tool` instead of `npm start`. No data migration is required.
+
 ## [3.0.0] - 2026-12-29
 
 ### Changed

@@ -39,7 +39,7 @@ export type ScoreSummary = {
 
 export type PaperAccessIssue = {
   paperNumber: number;
-  reason: "invalid_paper_link" | "unavailable_linked_forum" | string;
+  reason: "invalid_paper_link" | "unavailable_linked_forum" | "unavailable_arr_submission" | string;
   commitmentUrl: string;
   forumUrl: string;
 };

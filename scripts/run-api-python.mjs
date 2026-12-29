@@ -1,10 +1,14 @@
 import { spawn } from "node:child_process";
+import { delimiter, resolve } from "node:path";
 
-import { apiPythonCommand } from "./python-command.mjs";
+import { apiPythonCommand, dashboardEnvironment } from "./python-command.mjs";
 
 const child = spawn(apiPythonCommand(), process.argv.slice(2), {
   cwd: process.cwd(),
-  env: process.env,
+  env: {
+    ...dashboardEnvironment(),
+    PYTHONPATH: [resolve("apps/api"), process.env.PYTHONPATH].filter(Boolean).join(delimiter)
+  },
   stdio: "inherit"
 });
 

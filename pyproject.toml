@@ -1,0 +1,37 @@
+[build-system]
+requires = ["hatchling>=1.27,<2", "hatch-requirements-txt>=0.4,<1"]
+build-backend = "hatchling.build"
+
+[project]
+name = "arr-sac-tool"
+dynamic = ["version", "dependencies"]
+description = "Local OpenReview dashboard for ARR and commitment-stage Senior Area Chairs"
+readme = "README.md"
+requires-python = ">=3.9"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+
+[project.urls]
+Repository = "https://github.com/ymcui/ARR-SAC-Tool"
+Releases = "https://github.com/ymcui/ARR-SAC-Tool/releases"
+Changelog = "https://github.com/ymcui/ARR-SAC-Tool/blob/main/CHANGELOG.md"
+
+[project.scripts]
+arr-sac-tool = "arr_sac_tool.cli:main"
+
+[tool.hatch.version]
+path = "package.json"
+pattern = '^  "version": "(?P<version>[0-9]+\.[0-9]+\.[0-9]+)"'
+
+[tool.hatch.metadata.hooks.requirements_txt]
+files = ["apps/api/requirements.txt"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["apps/api/arr_sac_tool"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"apps/web/dist" = "arr_sac_tool/static"
+
+[tool.hatch.build.targets.sdist]
+include = ["/apps/api/arr_sac_tool", "/apps/api/requirements.txt", "/package.json", "/README.md", "/LICENSE"]
+artifacts = ["/apps/web/dist/**"]

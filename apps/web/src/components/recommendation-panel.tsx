@@ -1,5 +1,3 @@
-"use client";
-
 import { ClockIcon, DocumentCheckIcon, PresentationChartBarIcon, StarIcon } from "@heroicons/react/24/outline";
 import { memo, useDeferredValue, useMemo, useState } from "react";
 

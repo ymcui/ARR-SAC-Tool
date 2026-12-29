@@ -2411,13 +2411,11 @@ select {
 
 @keyframes collapsible-open {
   from {
-    grid-template-rows: 0fr;
     opacity: 0;
     transform: translateY(-0.25rem);
   }
 
   to {
-    grid-template-rows: 1fr;
     opacity: 1;
     transform: translateY(0);
   }

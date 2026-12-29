@@ -1,10 +1,8 @@
-"use client";
-
 import { useEffect, useState } from "react";
 
 import {
-  GITHUB_CHANGELOG_URL,
-  GITHUB_PACKAGE_URL,
+  GITHUB_REPOSITORY_URL,
+  LATEST_VERSION_URL,
   LOCAL_APP_VERSION,
   isVersionBehind
 } from "@/lib/version";
@@ -21,7 +19,7 @@ export function VersionUpdateNotice() {
 
     async function checkVersion() {
       try {
-        const response = await fetch(GITHUB_PACKAGE_URL, {
+        const response = await fetch(LATEST_VERSION_URL, {
           cache: "no-store",
           credentials: "omit"
         });
@@ -58,7 +56,7 @@ export function VersionUpdateNotice() {
     <a
       aria-label={`Update available: local version v${LOCAL_APP_VERSION}, latest version v${latestVersion}`}
       className="status-chip update-available"
-      href={GITHUB_CHANGELOG_URL}
+      href={`${GITHUB_REPOSITORY_URL}/releases/tag/v${latestVersion}`}
       rel="noreferrer"
       target="_blank"
       title={`Local v${LOCAL_APP_VERSION}; latest v${latestVersion}`}

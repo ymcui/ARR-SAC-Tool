@@ -3,17 +3,20 @@ from __future__ import annotations
 import logging
 import re
 import time
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Any, Callable, Dict, Iterable, List
+from typing import Any, Callable, Dict, Iterable, Iterator, List
 from urllib.parse import parse_qs, urlparse
 
 import openreview
 import requests
 from requests.adapters import HTTPAdapter
-from urllib3.util.retry import Retry
+from urllib3.util import Timeout
 
-from app.schemas import VenueOption, ViewerInfo
-from app.session_store import DEFAULT_SESSION_TTL_SECONDS
+from arr_sac_tool.schemas import VenueOption, ViewerInfo
+from arr_sac_tool.session_store import DEFAULT_SESSION_TTL_SECONDS
 
 OPENREVIEW_BASE_URL = "https://api2.openreview.net"
 OPENREVIEW_FORUM_URL = "https://openreview.net/forum?id={paper_id}"
@@ -23,14 +26,23 @@ ARR_GROUP = re.compile(
     rf"(?P<venue>{re.escape(ARR_STAGE_PREFIX)}/(?P<year>20\d{{2}})/(?P<month>[A-Za-z]+))"
     r"(?:/Submission\d+)?/Senior_Area_Chairs"
 )
+COMMITMENT_PAPER = r"(?:Submission|Commitment)"
+COMMITMENT_ROLE = r"(?P<senior>Senior_)?Area_Chair(?:s|_(?P<alias>[A-Za-z0-9]+))"
 COMMITMENT_GROUP = re.compile(
     r"(?P<venue>(?:aclweb\.org/)?(?P<conference>ACL|EMNLP|NAACL|EACL|AACL)/(?P<year>20\d{2})/Conference)"
-    r"(?:/(?P<paper>(?:Submission|Commitment)\d+))?"
-    r"/(?P<senior>Senior_)?Area_Chair(?:s|_(?P<alias>[A-Za-z0-9]+))"
+    rf"(?:/{COMMITMENT_PAPER}(?P<paper>\d+))?"
+    rf"/{COMMITMENT_ROLE}"
 )
 OPENREVIEW_NOTE_BATCH_SIZE = 50
 OPENREVIEW_CONNECT_TIMEOUT_SECONDS = 10
 OPENREVIEW_READ_TIMEOUT_SECONDS = 180
+# Leave room for the local response before the browser's 30s discovery and
+# 125s + 120s dashboard recovery windows close.
+DISCOVERY_BUDGET_SECONDS = 25
+DASHBOARD_BUDGET_SECONDS = 210
+BATCH_READ_TIMEOUT_SECONDS = 90
+CONTACTS_BUDGET_SECONDS = 8
+FAST_FAILURE_SECONDS = 10
 logger = logging.getLogger(__name__)
 ProgressCallback = Callable[[str, str, int, int], None]
 
@@ -235,6 +247,35 @@ def _raise_if_authentication_error(exc: BaseException) -> None:
         raise DashboardRateLimitError(_rate_limit_message(exc)) from exc
 
 
+@dataclass
+class _RequestBudget:
+    deadline: float
+    attempts: int = 0
+
+
+# A single signed-in SDK client can be used by overlapping FastAPI requests.
+# Keep deadlines local to the operation, never on that shared client.
+_current_budget: ContextVar[_RequestBudget | None] = ContextVar("openreview_budget", default=None)
+
+
+@contextmanager
+def _request_budget(phase: str, seconds: int) -> Iterator[None]:
+    started = time.monotonic()
+    parent = _current_budget.get()
+    deadline = started + seconds
+    budget = _RequestBudget(min(deadline, parent.deadline) if parent else deadline)
+    token = _current_budget.set(budget)
+    try:
+        yield
+    finally:
+        _current_budget.reset(token)
+        if parent:
+            parent.attempts += budget.attempts
+        logger.warning(
+            "OpenReview %s: requests=%s elapsed=%.2fs", phase, budget.attempts, time.monotonic() - started
+        )
+
+
 def _configure_client_timeouts(client: Any) -> None:
     session = getattr(client, "session", None)
     if session is None or getattr(session, "_arr_sac_timeout_configured", False):
@@ -242,29 +283,42 @@ def _configure_client_timeouts(client: Any) -> None:
 
     mount = getattr(session, "mount", None)
     if callable(mount):
-        # openreview-py enables Retry-After retries for HTTP 429 responses. A venue
-        # request can otherwise remain asleep for almost an hour without returning
-        # useful state to the dashboard. Keep short upstream/server retries, but let
-        # the application surface rate limits immediately.
-        retry_strategy = Retry(
-            total=3,
-            backoff_factor=1,
-            status_forcelist=(500, 502, 503, 504),
-            respect_retry_after_header=False,
-        )
-        adapter = HTTPAdapter(max_retries=retry_strategy)
+        # Adapter retries reuse the original timeout, even after a long read.
+        # Retry only fast GET server failures below, with a fresh remaining budget.
+        adapter = HTTPAdapter(max_retries=0)
         mount("https://", adapter)
         mount("http://", adapter)
 
     original_request = session.request
 
     def request_with_timeout(method: str, url: str, **kwargs):
-        kwargs.setdefault(
-            "timeout",
-            (OPENREVIEW_CONNECT_TIMEOUT_SECONDS, OPENREVIEW_READ_TIMEOUT_SECONDS),
-        )
-        response = original_request(method, url, **kwargs)
-        _log_response_quota(method, url, kwargs, response)
+        budget = _current_budget.get()
+        for attempt in range(2):
+            started = time.monotonic()
+            if budget:
+                remaining = budget.deadline - started
+                if remaining <= 0:
+                    raise requests.Timeout("OpenReview request budget exhausted.")
+                # Timeout.total deducts connect time from the read timeout. A
+                # streaming response can still outlive the deadline between calls.
+                kwargs["timeout"] = Timeout(
+                    total=remaining, connect=OPENREVIEW_CONNECT_TIMEOUT_SECONDS, read=BATCH_READ_TIMEOUT_SECONDS
+                )
+                budget.attempts += 1
+            else:
+                kwargs.setdefault("timeout", (OPENREVIEW_CONNECT_TIMEOUT_SECONDS, OPENREVIEW_READ_TIMEOUT_SECONDS))
+            response = original_request(method, url, **kwargs)
+            _log_response_quota(method, url, kwargs, response)
+            if (
+                attempt
+                or method.upper() != "GET"
+                or response.status_code not in (500, 502, 503, 504)
+                or time.monotonic() - started >= FAST_FAILURE_SECONDS
+            ):
+                break
+            if kwargs.get("stream"):
+                response.close()
+
         is_authenticated_api_request = bool(getattr(client, "token", None)) and url != getattr(
             client,
             "login_url",
@@ -534,6 +588,7 @@ def _load_replies_by_parent_invitation(
         return {}
 
     replies_by_forum: Dict[str, List[Any]] = {forum_id: [] for forum_id in target_forum_ids}
+    started_at = time.perf_counter()
     replies = get_notes(
         parent_invitations=parent_invitation,
         domain=domain,
@@ -544,6 +599,13 @@ def _load_replies_by_parent_invitation(
         if forum_id in replies_by_forum:
             replies_by_forum[forum_id].append(reply)
 
+    logger.warning(
+        "Dashboard load phase commitment_recommendations completed in %.2fs: forums=%s fetched=%s matched=%s",
+        time.perf_counter() - started_at,
+        len(target_forum_ids),
+        len(replies),
+        sum(len(items) for items in replies_by_forum.values()),
+    )
     return replies_by_forum
 
 
@@ -738,7 +800,7 @@ def _preferred_email_edges(client: Any, invitation_id: str) -> Dict[str, str]:
         )
     except Exception as exc:
         _raise_if_authentication_error(exc)
-        logger.warning("Could not load preferred-email edges from %s", invitation_id, exc_info=True)
+        logger.warning("Could not load preferred-email edges: %s", type(exc).__name__)
         return {}
 
     preferred_email_by_profile_id: Dict[str, str] = {}
@@ -759,6 +821,7 @@ def _area_chair_contacts(
     client: Any,
     submissions: List[Dict[str, Any]],
     preferred_emails_invitation_id: str,
+    progress_callback: ProgressCallback | None = None,
 ) -> Dict[str, Dict[str, str]]:
     area_chair_ids = sorted(
         {
@@ -771,14 +834,17 @@ def _area_chair_contacts(
     if not area_chair_ids:
         return {}
 
+    if progress_callback:
+        progress_callback("contacts", "Looking up area chair names and email addresses...", 0, 0)
     started_at = time.perf_counter()
-    preferred_email_by_profile_id = _preferred_email_edges(client, preferred_emails_invitation_id)
-    try:
-        profiles = client.search_profiles(ids=area_chair_ids)
-    except Exception as exc:
-        _raise_if_authentication_error(exc)
-        logger.warning("Could not load area-chair profiles in bulk", exc_info=True)
-        profiles = []
+    with _request_budget("area chair contacts", CONTACTS_BUDGET_SECONDS):
+        preferred_email_by_profile_id = _preferred_email_edges(client, preferred_emails_invitation_id)
+        try:
+            profiles = client.search_profiles(ids=area_chair_ids)
+        except Exception as exc:
+            _raise_if_authentication_error(exc)
+            logger.warning("Could not load area-chair profiles in bulk: %s", type(exc).__name__)
+            profiles = []
 
     profiles_by_id = {
         str(profile.id): profile
@@ -855,10 +921,6 @@ def _safe_note_number(note: Any, fallback: int = 0) -> int:
         return int(raw_number)
     except (TypeError, ValueError):
         return fallback
-
-
-def _has_venue_level_assignment(groups: set[str], venue_id: str) -> bool:
-    return bool(groups & {f"{venue_id}/Area_Chairs", f"{venue_id}/Senior_Area_Chairs"})
 
 
 def _venue_options(groups: Iterable[Any]) -> List[VenueOption]:
@@ -965,11 +1027,16 @@ class OpenReviewGateway:
     def discover_venues(self, client: Any, viewer_id: str) -> List[VenueOption]:
         _configure_client_timeouts(client)
         try:
-            return _venue_options(client.get_all_groups(members=viewer_id))
+            with _request_budget("venue discovery", DISCOVERY_BUDGET_SECONDS):
+                groups = client.get_all_groups(members=viewer_id)
+                venues = _venue_options(groups)
+                logger.warning("Venue discovery: groups=%s venues=%s", len(groups), len(venues))
+                return venues
         except Exception as exc:
             _raise_if_authentication_error(exc)
             raise DashboardFetchError("Could not load venue memberships from OpenReview.") from exc
 
+    @_request_budget("dashboard", DASHBOARD_BUDGET_SECONDS)
     def fetch_dashboard_snapshot(
         self,
         client: Any,
@@ -1000,7 +1067,7 @@ class OpenReviewGateway:
 
         profile = client.user.get("profile", {})
         viewer_id = profile.get("id", "")
-        logger.warning("Loading dashboard snapshot for %s as %s", venue_id, viewer_id)
+        logger.warning("Loading dashboard snapshot for %s", venue_id)
 
         if not _is_arr_stage(venue_id):
             return self._fetch_commitment_dashboard_snapshot(
@@ -1025,9 +1092,8 @@ class OpenReviewGateway:
                 if group.id.endswith("Senior_Area_Chairs")
             }
             logger.warning(
-                "Dashboard load phase sac_groups completed in %.2fs for %s: matching_groups=%s sac_groups=%s",
+                "Dashboard load phase sac_groups completed in %.2fs: matching_groups=%s sac_groups=%s",
                 time.perf_counter() - phase_started_at,
-                viewer_id,
                 len(matching_groups),
                 len(my_sac_groups),
             )
@@ -1035,7 +1101,7 @@ class OpenReviewGateway:
             _raise_if_authentication_error(exc)
             raise DashboardFetchError(f"Could not load SAC assignments for venue '{venue_id}'.") from exc
 
-        logger.warning("Resolved %s SAC groups for %s", len(my_sac_groups), viewer_id)
+        logger.warning("Resolved %s SAC groups", len(my_sac_groups))
 
         paper_group_pattern = re.compile(
             rf"^{re.escape(venue_id)}/{re.escape(submission_name)}(\d+)/Senior_Area_Chairs$"
@@ -1075,22 +1141,23 @@ class OpenReviewGateway:
                 )
             logger.warning(
                 (
-                    "Dashboard load phase assigned_submission_batches completed in %.2fs for %s: "
-                    "assignments=%s submissions=%s replies=%s requests_at_most=%s"
+                    "Dashboard load phase assigned_submission_batches completed in %.2fs: "
+                    "assignments=%s submissions=%s replies=%s"
                 ),
                 time.perf_counter() - phase_started_at,
-                viewer_id,
                 len(assigned_numbers),
                 len(submissions),
                 sum(
                     len(((getattr(submission, "details", {}) or {}).get("replies", []) or []))
                     for submission in submissions
                 ),
-                ((len(assigned_numbers) + OPENREVIEW_NOTE_BATCH_SIZE - 1) // OPENREVIEW_NOTE_BATCH_SIZE) + 1,
             )
 
+        # Compare before status filtering. Returned withdrawals and desk rejections
+        # are accounted for, even though they do not count towards active papers.
+        missing_numbers = set(assigned_numbers) - {_safe_note_number(note) for note in submissions}
         submissions.sort(key=lambda submission: int(getattr(submission, "number", 0) or 0))
-        logger.warning("Scanning %s submissions for %s", len(submissions), viewer_id)
+        logger.warning("Scanning %s submissions", len(submissions))
 
         candidate_submissions: List[Dict[str, Any]] = []
         withdrawn_candidate_submissions: List[Dict[str, Any]] = []
@@ -1144,11 +1211,10 @@ class OpenReviewGateway:
                 continue
 
             logger.warning(
-                "Collecting submission %s (%s/%s) for %s",
+                "Collecting submission %s (%s/%s)",
                 submission_number,
                 index,
                 total_submissions,
-                viewer_id,
             )
 
             candidate_submissions.append(candidate)
@@ -1163,12 +1229,11 @@ class OpenReviewGateway:
         scan_seconds = time.perf_counter() - scan_started_at
         logger.warning(
             (
-                "Dashboard load phase scan_submissions completed in %.2fs for %s: "
+                "Dashboard load phase scan_submissions completed in %.2fs: "
                 "kept=%s withdrawn=%s skipped_desk_rejected=%s skipped_out_of_scope=%s "
                 "collected_replies=%s"
             ),
             scan_seconds,
-            viewer_id,
             len(candidate_submissions),
             len(withdrawn_candidate_submissions),
             skipped_desk_rejected,
@@ -1213,11 +1278,10 @@ class OpenReviewGateway:
                 bulk_groups_matched = len(paper_groups_by_id)
                 logger.warning(
                     (
-                        "Dashboard load phase bulk_paper_groups completed in %.2fs for %s: "
+                        "Dashboard load phase bulk_paper_groups completed in %.2fs: "
                         "fetched_groups=%s matched_expected_groups=%s expected_groups=%s"
                     ),
                     bulk_group_seconds,
-                    viewer_id,
                     bulk_groups_fetched,
                     bulk_groups_matched,
                     len(expected_group_ids),
@@ -1312,13 +1376,12 @@ class OpenReviewGateway:
 
         logger.warning(
             (
-                "Dashboard load phase scan_and_group_lookup completed in %.2fs for %s: "
+                "Dashboard load phase scan_and_group_lookup completed in %.2fs: "
                 "kept=%s withdrawn=%s skipped_withdrawn=%s skipped_desk_rejected=%s skipped_out_of_scope=%s "
                 "collected_replies=%s group_lookup_seconds=%.2fs bulk_groups_fetched=%s "
                 "bulk_groups_matched=%s"
             ),
             scan_seconds + bulk_group_seconds,
-            viewer_id,
             len(collected_submissions),
             len(collected_withdrawn_submissions),
             skipped_withdrawn,
@@ -1329,18 +1392,17 @@ class OpenReviewGateway:
             bulk_groups_fetched,
             bulk_groups_matched,
         )
-        logger.warning(
-            "Dashboard snapshot fetch completed in %.2fs for %s: kept_submissions=%s withdrawn_submissions=%s",
-            time.perf_counter() - load_started_at,
-            viewer_id,
-            len(collected_submissions),
-            len(collected_withdrawn_submissions),
-        )
-
         area_chair_contacts = _area_chair_contacts(
             client,
             collected_submissions,
             preferred_emails_invitation_id,
+            progress_callback,
+        )
+        logger.warning(
+            "Dashboard snapshot fetch completed in %.2fs: kept_submissions=%s withdrawn_submissions=%s",
+            time.perf_counter() - load_started_at,
+            len(collected_submissions),
+            len(collected_withdrawn_submissions),
         )
 
         return {
@@ -1353,6 +1415,10 @@ class OpenReviewGateway:
             "submissions": collected_submissions,
             "withdrawn_submissions": collected_withdrawn_submissions,
             "area_chair_contacts": area_chair_contacts,
+            "paper_access_issues": [
+                {"paperNumber": number, "reason": "unavailable_arr_submission", "commitmentUrl": ""}
+                for number in sorted(missing_numbers)
+            ],
         }
 
     def _fetch_commitment_dashboard_snapshot(
@@ -1379,8 +1445,9 @@ class OpenReviewGateway:
         commitment_notes: List[Any]
         assigned_commitment_note_ids: set[str] = set()
         my_assignment_groups: set[str] = set()
+        paper_groups: Dict[int, set[str]] = {}
         my_author_groups: set[str] = set()
-        has_venue_level_assignment = False
+        authored_numbers: set[int] = set()
         direct_area_chairs_by_note_id: Dict[str, List[str]] | None = None
 
         if uses_direct_assignment_edges:
@@ -1448,11 +1515,10 @@ class OpenReviewGateway:
                 ]
                 logger.warning(
                     (
-                        "Dashboard load phase commitment_direct_assignments completed in %.2fs for %s: "
+                        "Dashboard load phase commitment_direct_assignments completed in %.2fs: "
                         "role=%s edges=%s entries=%s attempts=%s"
                     ),
                     time.perf_counter() - phase_started_at,
-                    viewer_id,
                     selected_role_name or "none",
                     len(selected_assignment_edges),
                     len(commitment_notes),
@@ -1474,9 +1540,8 @@ class OpenReviewGateway:
                     invitation=paper_entry_invitation,
                 )
                 logger.warning(
-                    "Dashboard load phase commitment_entries completed in %.2fs for %s: entries=%s",
+                    "Dashboard load phase commitment_entries completed in %.2fs: entries=%s",
                     time.perf_counter() - phase_started_at,
-                    viewer_id,
                     len(commitment_notes),
                 )
             except Exception as exc:
@@ -1490,31 +1555,55 @@ class OpenReviewGateway:
                     progress_callback("scope", "Resolving your commitment assignments...", 0, len(commitment_notes))
                 phase_started_at = time.perf_counter()
                 matching_groups = client.get_all_groups(members=viewer_id, prefix=venue_id)
-                my_assignment_groups = {
-                    group.id
-                    for group in matching_groups
-                    if group.id.endswith("Area_Chairs") or group.id.endswith("Senior_Area_Chairs")
-                }
-                my_author_groups = {
-                    group.id
-                    for group in matching_groups
-                    if group.id.endswith("/Authors")
-                }
-                has_venue_level_assignment = _has_venue_level_assignment(my_assignment_groups, venue_id)
+                venue_roles = {f"{venue_id}/Area_Chairs", f"{venue_id}/Senior_Area_Chairs"}
+                paper_role = re.compile(
+                    rf"{re.escape(venue_id)}/(?:{re.escape(submission_name)}|{COMMITMENT_PAPER}|Paper)"
+                    rf"(?P<number>\d+)/(?:{COMMITMENT_ROLE}|Authors)"
+                )
+                for group in matching_groups:
+                    if group.id in venue_roles:
+                        my_assignment_groups.add(group.id)
+                        continue
+                    match = paper_role.fullmatch(group.id)
+                    if group.id.endswith("/Authors"):
+                        my_author_groups.add(group.id)
+                        if match:
+                            authored_numbers.add(int(match["number"]))
+                    elif match:
+                        paper_groups.setdefault(int(match["number"]), set()).add(group.id)
+                        my_assignment_groups.add(group.id)
+
+                # A venue AC can still read all entries after their last paper is
+                # reassigned. Use their deployed AC edges even when SACs are
+                # assigned to chairs. Per-paper groups and SAC scope take priority.
+                if area_chair_assignment_invitation_id and my_assignment_groups == {f"{venue_id}/Area_Chairs"}:
+                    edges = client.get_all_edges(invitation=area_chair_assignment_invitation_id, tail=viewer_id)
+                    direct_area_chairs_by_note_id = _assignment_members_by_head_from_edges(edges)
+                    commitment_notes = [
+                        note for note in commitment_notes
+                        if viewer_id in direct_area_chairs_by_note_id.get(note.id, [])
+                    ]
+
                 logger.warning(
                     (
-                        "Dashboard load phase commitment_assignment_groups completed in %.2fs for %s: "
+                        "Dashboard load phase commitment_assignment_groups completed in %.2fs: "
                         "assignment_groups=%s author_groups=%s venue_level_assignment=%s"
                     ),
                     time.perf_counter() - phase_started_at,
-                    viewer_id,
                     len(my_assignment_groups),
                     len(my_author_groups),
-                    has_venue_level_assignment,
+                    bool(venue_roles & my_assignment_groups),
                 )
             except Exception as exc:
                 _raise_if_authentication_error(exc)
                 raise DashboardFetchError(f"Could not load commitment assignments for venue '{venue_id}'.") from exc
+
+        def has_author_only_access(readers: List[str]) -> bool:
+            # Readers only help infer scope for a venue-wide role. A paper group
+            # or a deployed assignment already identifies the viewer's papers.
+            if paper_groups or uses_direct_assignment_edges or direct_area_chairs_by_note_id is not None:
+                return False
+            return not my_author_groups.isdisjoint(readers) and my_assignment_groups.isdisjoint(readers)
 
         collected_submissions: List[Dict[str, Any]] = []
         total_entries = len(commitment_notes)
@@ -1538,23 +1627,19 @@ class OpenReviewGateway:
                     total_entries,
                 )
 
-            batch_readers = list(getattr(batch_note, "readers", None) or [])
-            batch_reader_set = set(batch_readers)
-            batch_assignment_match = bool(my_assignment_groups and (batch_reader_set & my_assignment_groups))
-            batch_author_match = bool(my_author_groups and (batch_reader_set & my_author_groups))
-            if not uses_direct_assignment_edges and batch_author_match and not batch_assignment_match:
-                skipped_author_entries += 1
+            # Membership names the commitment entry, independently of the linked
+            # ARR number and of who can read the note. Only use a venue-wide
+            # role as a fallback when the venue supplies no per-paper roles.
+            entry_number = _safe_note_number(batch_note)
+            assigned_groups = paper_groups.get(entry_number) if paper_groups else my_assignment_groups
+            if not assigned_groups:
                 skipped_out_of_scope += 1
                 skipped_out_of_scope_before_forum_load += 1
                 continue
 
-            if (
-                not uses_direct_assignment_edges
-                and my_assignment_groups
-                and batch_readers
-                and not batch_assignment_match
-                and not has_venue_level_assignment
-            ):
+            batch_readers = list(getattr(batch_note, "readers", None) or [])
+            if (not paper_groups and entry_number in authored_numbers) or has_author_only_access(batch_readers):
+                skipped_author_entries += 1
                 skipped_out_of_scope += 1
                 skipped_out_of_scope_before_forum_load += 1
                 continue
@@ -1602,6 +1687,7 @@ class OpenReviewGateway:
                 {
                     "batch_note": batch_note,
                     "batch_readers": batch_readers,
+                    "assigned_groups": assigned_groups,
                     "forum_id": forum_id,
                     "commitment_url": commitment_url,
                     "forum_url": OPENREVIEW_FORUM_URL.format(paper_id=forum_id),
@@ -1613,7 +1699,6 @@ class OpenReviewGateway:
         commitment_replies_by_forum: Dict[str, List[Any]] = {}
         if commitment_candidates and meta_review_name:
             try:
-                phase_started_at = time.perf_counter()
                 commitment_replies_by_forum = _load_replies_by_parent_invitation(
                     client,
                     parent_invitation=f"{venue_id}/-/{meta_review_name}",
@@ -1622,16 +1707,6 @@ class OpenReviewGateway:
                         str(getattr(candidate["batch_note"], "id", "") or "")
                         for candidate in commitment_candidates
                     ),
-                )
-                logger.warning(
-                    (
-                        "Dashboard load phase commitment_recommendations completed in %.2fs for %s: "
-                        "forums=%s replies=%s"
-                    ),
-                    time.perf_counter() - phase_started_at,
-                    viewer_id,
-                    len(commitment_replies_by_forum),
-                    sum(len(replies) for replies in commitment_replies_by_forum.values()),
                 )
             except Exception as exc:
                 _raise_if_authentication_error(exc)
@@ -1652,9 +1727,8 @@ class OpenReviewGateway:
                         area_chair_assignment_invitation_id,
                     )
                     logger.warning(
-                        "Dashboard load phase commitment_area_chair_edges completed in %.2fs for %s: papers=%s",
+                        "Dashboard load phase commitment_area_chair_edges completed in %.2fs: papers=%s",
                         time.perf_counter() - phase_started_at,
-                        viewer_id,
                         len(area_chairs_by_note_id),
                     )
                 except Exception as exc:
@@ -1669,9 +1743,8 @@ class OpenReviewGateway:
                     commitment_groups = client.get_all_groups(prefix=venue_id)
                     commitment_groups_by_id = {group.id: group for group in commitment_groups}
                     logger.warning(
-                        "Dashboard load phase commitment_groups completed in %.2fs for %s: groups=%s",
+                        "Dashboard load phase commitment_groups completed in %.2fs: groups=%s",
                         time.perf_counter() - phase_started_at,
-                        viewer_id,
                         len(commitment_groups_by_id),
                     )
                 except Exception as exc:
@@ -1697,11 +1770,10 @@ class OpenReviewGateway:
                 )
                 logger.warning(
                     (
-                        "Dashboard load phase commitment_forum_batches completed in %.2fs for %s: "
+                        "Dashboard load phase commitment_forum_batches completed in %.2fs: "
                         "requested=%s loaded=%s replies=%s"
                     ),
                     time.perf_counter() - phase_started_at,
-                    viewer_id,
                     len(commitment_candidates),
                     len(prefetched_forum_notes),
                     sum(
@@ -1747,27 +1819,14 @@ class OpenReviewGateway:
                 forum_content.setdefault(key, value)
 
             readers = batch_readers or list(getattr(forum_note, "readers", None) or [])
-            reader_set = set(readers)
-            reader_assignment_match = bool(my_assignment_groups and (reader_set & my_assignment_groups))
-            reader_author_match = bool(my_author_groups and (reader_set & my_author_groups))
-            if not uses_direct_assignment_edges and reader_author_match and not reader_assignment_match:
+            if not batch_readers and has_author_only_access(readers):
                 return {"status": "author"}
-
-            if (
-                not uses_direct_assignment_edges
-                and my_assignment_groups
-                and not reader_assignment_match
-                and not has_venue_level_assignment
-            ):
-                return {"status": "out_of_scope"}
 
             effective_readers = set(readers)
             if uses_direct_assignment_edges:
                 effective_readers.add(viewer_id)
-            elif has_venue_level_assignment:
-                effective_readers.update(my_assignment_groups)
-            if not my_assignment_groups:
-                effective_readers.add(viewer_id)
+            else:
+                effective_readers.update(candidate["assigned_groups"])
 
             replies = ((getattr(forum_note, "details", {}) or {}).get("replies", []) or [])
             embedded_commitment_replies = (
@@ -1839,13 +1898,10 @@ class OpenReviewGateway:
                 elif status == "author":
                     skipped_author_entries += 1
                     skipped_out_of_scope += 1
-                elif status == "out_of_scope":
-                    skipped_out_of_scope += 1
 
             logger.warning(
-                "Dashboard load phase commitment_linked_forums completed in %.2fs for %s: candidates=%s kept=%s",
+                "Dashboard load phase commitment_linked_forums completed in %.2fs: candidates=%s kept=%s",
                 time.perf_counter() - load_started,
-                viewer_id,
                 len(commitment_candidates),
                 len(collected_submissions),
             )
@@ -1868,12 +1924,11 @@ class OpenReviewGateway:
 
         logger.warning(
             (
-                "Dashboard commitment snapshot fetch completed in %.2fs for %s: kept=%s "
+                "Dashboard commitment snapshot fetch completed in %.2fs: kept=%s "
                 "skipped_missing_link=%s skipped_forum_load=%s skipped_ineligible=%s skipped_out_of_scope=%s "
                 "skipped_out_of_scope_before_forum_load=%s skipped_author_entries=%s"
             ),
             time.perf_counter() - load_started_at,
-            viewer_id,
             len(collected_submissions),
             skipped_missing_link,
             skipped_forum_load,
@@ -1889,7 +1944,7 @@ class OpenReviewGateway:
                 "fullname": profile.get("fullname", profile.get("preferredName", "")),
             },
             "submission_name": submission_name,
-            "my_sac_groups": sorted(my_assignment_groups) if my_assignment_groups else [viewer_id],
+            "my_sac_groups": sorted(my_assignment_groups),
             "submissions": collected_submissions,
             "withdrawn_submissions": [],
             "paper_access_issues": paper_access_issues,

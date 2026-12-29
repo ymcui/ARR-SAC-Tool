@@ -1,5 +1,3 @@
-"use client";
-
 import { EmptyStateIcon } from "@/components/empty-state-icon";
 import { HelpTooltip } from "@/components/help-tooltip";
 

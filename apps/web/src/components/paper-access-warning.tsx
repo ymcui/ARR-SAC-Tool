@@ -10,6 +10,10 @@ type PaperAccessWarningProps = {
 };
 
 function issueDescription(reason: string) {
+  if (reason === "unavailable_arr_submission") {
+    return "OpenReview did not return this submission";
+  }
+
   if (reason === "invalid_paper_link") {
     return "Missing or invalid Paper Link";
   }
@@ -19,6 +23,7 @@ function issueDescription(reason: string) {
 
 export function PaperAccessWarning({ issues, expanded, onToggle, onDismiss }: PaperAccessWarningProps) {
   const paperLabel = issues.length === 1 ? "paper" : "papers";
+  const missingSubmissions = issues.some((issue) => issue.reason === "unavailable_arr_submission");
 
   return (
     <section
@@ -55,24 +60,27 @@ export function PaperAccessWarning({ issues, expanded, onToggle, onDismiss }: Pa
 
       <div hidden={!expanded} id="paper-access-warning-details">
         <p>
-          All other accessible papers are shown. Ask Program Chairs to check the Paper Links and
-          your OpenReview read permissions.
+          {missingSubmissions
+            ? "Use Load / Refresh to try again. If papers are still missing, ask Program Chairs to check your assignments and read permissions."
+            : "All other accessible papers are shown. Ask Program Chairs to check the Paper Links and your OpenReview read permissions."}
         </p>
         <ul className="paper-access-warning-list">
           {issues.map((issue) => (
             <li className="paper-access-warning-item" key={`${issue.paperNumber}-${issue.reason}`}>
               <strong>Paper {issue.paperNumber}</strong>
               <span>{issueDescription(issue.reason)}</span>
-              <div className="paper-access-warning-actions">
-                <a href={issue.commitmentUrl} rel="noreferrer" target="_blank">
-                  Open commitment
-                </a>
-                {issue.forumUrl ? (
-                  <a href={issue.forumUrl} rel="noreferrer" target="_blank">
-                    Check linked paper
+              {issue.commitmentUrl ? (
+                <div className="paper-access-warning-actions">
+                  <a href={issue.commitmentUrl} rel="noreferrer" target="_blank">
+                    Open commitment
                   </a>
-                ) : null}
-              </div>
+                  {issue.forumUrl ? (
+                    <a href={issue.forumUrl} rel="noreferrer" target="_blank">
+                      Check linked paper
+                    </a>
+                  ) : null}
+                </div>
+              ) : null}
             </li>
           ))}
         </ul>

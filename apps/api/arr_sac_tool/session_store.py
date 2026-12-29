@@ -6,7 +6,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, Optional
 
-from app.schemas import DashboardLoadProgress, DashboardResponse, ViewerInfo
+from arr_sac_tool.schemas import DashboardLoadProgress, DashboardResponse, ViewerInfo
 
 DASHBOARD_CACHE_VERSION = 11
 DEFAULT_SESSION_TTL_SECONDS = 8 * 60 * 60

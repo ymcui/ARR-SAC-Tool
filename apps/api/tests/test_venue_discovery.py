@@ -4,9 +4,9 @@ import openreview
 import pytest
 from fastapi.testclient import TestClient
 
-from app.main import SESSION_COOKIE_NAME, create_app
-from app.schemas import ViewerInfo
-from app.session_store import SessionStore
+from arr_sac_tool.main import SESSION_COOKIE_NAME, create_app
+from arr_sac_tool.schemas import ViewerInfo
+from arr_sac_tool.session_store import SessionStore
 
 
 class MembershipClient:
