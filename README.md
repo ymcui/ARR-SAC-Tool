@@ -41,23 +41,15 @@ A dashboard for Senior Area Chairs (SACs) during ACL Rolling Review (ARR) and th
 
 ## Quick start
 
-### Install or upgrade
+### Install
 
-Stop the dashboard with `Ctrl+C` before upgrading. Use the same Python environment you used to install it.
-
-Once the [official PyPI package](https://pypi.org/project/arr-sac-tool/) is published by
-[`ymcui/ARR-SAC-Tool`](https://github.com/ymcui/ARR-SAC-Tool/releases/latest), use the same command for installation and upgrades:
+Once the [official PyPI package](https://pypi.org/project/arr-sac-tool/) is available, run this command in a terminal.
 
 ```bash
-python -m pip install -U arr-sac-tool
+python -m pip install arr-sac-tool
 ```
 
-If the release is not yet on PyPI, use the wheel link in the [latest GitHub release](https://github.com/ymcui/ARR-SAC-Tool/releases/latest).
-You can also install a downloaded wheel from its directory, for example:
-
-```bash
-python -m pip install -U ./arr_sac_tool-4.1.0-py3-none-any.whl
-```
+If the package isn’t on PyPI yet, follow the installation instructions in the [latest GitHub release](https://github.com/ymcui/ARR-SAC-Tool/releases/latest).
 
 ### Run
 
@@ -65,13 +57,25 @@ python -m pip install -U ./arr_sac_tool-4.1.0-py3-none-any.whl
 arr-sac-tool
 ```
 
-Keep the terminal open and sign in with your OpenReview email and password. If your browser doesn't open automatically, go to [http://127.0.0.1:8000](http://127.0.0.1:8000).
+Keep the terminal open. If your browser doesn’t open automatically, go to [http://127.0.0.1:8000](http://127.0.0.1:8000). Sign in with your OpenReview account.
 
-To stop the dashboard, press `Ctrl+C` in the terminal.
+### Upgrade
 
-## Update the Dashboard
+When a new version is available, look for the yellow **Update available** button near the SAC Tool logo.
 
-When a new version is released, you’ll see an **Update available** notice at the top of the dashboard. Click it to copy the upgrade command or view the release notes. If the version is not yet on PyPI, choose **Use GitHub instead** to copy a command for that release. Stop the dashboard, run the command in the same Python environment, then start `arr-sac-tool` again.
+<p align="center">
+    <img src="./assets/update-available.png" width="750" alt="Example dashboard header with the yellow Update available button to the right of the ARR venue label" />
+</p>
+
+Click the button to read the release notes or copy the upgrade command. If the new version isn’t on PyPI yet, choose **Use GitHub instead**.
+
+Stop the dashboard with `Ctrl+C`. In the same terminal, run the copied command or use the following command to install the latest PyPI release.
+
+```bash
+python -m pip install -U arr-sac-tool
+```
+
+Restart the dashboard with `arr-sac-tool`.
 
 ## Latest Supported Venues
 

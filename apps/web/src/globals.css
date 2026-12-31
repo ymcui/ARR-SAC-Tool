@@ -213,6 +213,12 @@ select {
   font-size: 0.78rem;
 }
 
+.brand-title-row > .status-chip {
+  align-self: flex-end;
+  /* Align with the wordmark, excluding the space below it in the 840 × 204 logo. */
+  margin-bottom: calc(var(--toolbar-logo-width) * 204 / 840 - var(--toolbar-logo-baseline));
+}
+
 .brand-venue-context {
   display: flex;
   align-self: flex-start;
