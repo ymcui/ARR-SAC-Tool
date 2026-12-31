@@ -16,7 +16,7 @@ from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.staticfiles import StaticFiles
 
-from arr_sac_tool import application_version
+from arr_sac_tool import application_version, updates
 from arr_sac_tool.schemas import DashboardLoadProgress, DashboardResponse, LoginRequest, SessionVenues, ViewerInfo
 from arr_sac_tool.services.dashboard_logic import build_dashboard_response
 from arr_sac_tool.services.export_xlsx import XLSX_MEDIA_TYPE, build_dashboard_export_xlsx, export_filename
@@ -30,7 +30,6 @@ from arr_sac_tool.services.openreview_gateway import (
     OpenReviewGateway,
 )
 from arr_sac_tool.session_store import SessionStore
-from arr_sac_tool.updates import router as updates_router
 
 SESSION_COOKIE_NAME = "arr_sac_session"
 DASHBOARD_LOAD_WAIT_TIMEOUT_SECONDS = 5 * 60
@@ -126,7 +125,6 @@ def create_app(
     )
     app.state.gateway = gateway or OpenReviewGateway()
     app.state.sessions = sessions
-    app.include_router(updates_router)
 
     @app.middleware("http")
     async def browser_policy(request: Request, call_next):
@@ -167,6 +165,11 @@ def create_app(
             allow_methods=["*"],
             allow_headers=["*"],
         )
+
+    @app.get("/api/version/latest")
+    def latest_version() -> dict:
+        result = updates.check_for_update()
+        return {**result, "embedded": True} if embedded else result
 
     @app.get("/api/health")
     def health() -> dict:

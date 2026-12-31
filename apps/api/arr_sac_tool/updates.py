@@ -8,9 +8,7 @@ from time import monotonic
 from typing import Optional
 
 import requests
-from fastapi import APIRouter
 
-router = APIRouter()
 RELEASE_URL = "https://api.github.com/repos/ymcui/ARR-SAC-Tool/releases/latest"
 CACHE_SECONDS = 6 * 60 * 60
 RETRY_SECONDS = 15 * 60
@@ -54,7 +52,6 @@ def _fetch_latest_version() -> Optional[str]:
     return None
 
 
-@router.get("/api/version/latest")
 def check_for_update() -> dict:
     global _next_check, _cached_version
     # Multiple tabs can open together. Only the first should contact GitHub.

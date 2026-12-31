@@ -225,6 +225,8 @@ async function fetchWithTimeout(
     const response = await fetch(input, {
       ...init,
       mode: "same-origin",
+      // Safari can inherit the opener's no-referrer policy and send Origin: null on POST.
+      referrerPolicy: "same-origin",
       credentials: "include",
       cache: "no-store",
       signal: requestController.signal

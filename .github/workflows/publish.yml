@@ -1,0 +1,61 @@
+name: Publish ARR SAC Tool to PyPI
+
+on:
+  release:
+    types: [published]
+
+permissions: {}
+
+jobs:
+  publish:
+    if: github.repository == 'ymcui/ARR-SAC-Tool' && !github.event.release.prerelease
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      # Only distribute the two reviewed assets. Never build or execute release code here.
+      - name: Verify release assets and stage missing distributions
+        id: prepare
+        shell: bash
+        run: |
+          [[ "$GITHUB_REF_NAME" =~ ^v(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*)){2}$ ]] || exit 1
+          version="${GITHUB_REF_NAME#v}"
+
+          # PyPI accepts each distribution separately. A retry may find only the wheel.
+          status=$(curl --silent --show-error --retry 3 --max-time 30 --output pypi.json \
+            --write-out '%{http_code}' "https://pypi.org/pypi/arr-sac-tool/$version/json")
+          case "$status" in
+            200) jq -e '.urls | type == "array"' pypi.json > /dev/null ;;
+            404) echo '{"urls":[]}' > pypi.json ;;
+            *) echo "::error::PyPI lookup failed (HTTP $status)"; exit 1 ;;
+          esac
+
+          mkdir dist
+          upload=false
+          for file in "arr_sac_tool-$version-py3-none-any.whl" "arr_sac_tool-$version.tar.gz"; do
+            digest=$(jq -er --arg file "$file" '
+              .release.assets[] | select(.name == $file and .state == "uploaded") | .digest
+            ' "$GITHUB_EVENT_PATH")
+            [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || exit 1
+            published=$(jq -er --arg file "$file" '
+              [.urls[] | select(.filename == $file)] |
+              if length == 0 then "missing" else "sha256:" + .[0].digests.sha256 end
+            ' pypi.json)
+            if [[ "$published" == "$digest" ]]; then
+              echo "Already published and verified: $file"
+              continue
+            elif [[ "$published" != missing ]]; then
+              echo "::error::PyPI and GitHub disagree on the SHA-256 of $file"
+              exit 1
+            fi
+
+            curl --fail --silent --show-error --location --retry 3 --output "dist/$file" \
+              "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/$file"
+            echo "${digest#sha256:}  dist/$file" | sha256sum --check -
+            upload=true
+          done
+          echo "upload=$upload" >> "$GITHUB_OUTPUT"
+      - name: Upload via PyPI Trusted Publishing
+        if: steps.prepare.outputs.upload == 'true'
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3

@@ -213,6 +213,12 @@ select {
   font-size: 0.78rem;
 }
 
+.brand-title-row > .status-chip {
+  align-self: flex-end;
+  /* Align with the wordmark, excluding the space below it in the 840 × 204 logo. */
+  margin-bottom: calc(var(--toolbar-logo-width) * 204 / 840 - var(--toolbar-logo-baseline));
+}
+
 .brand-venue-context {
   display: flex;
   align-self: flex-start;
@@ -479,6 +485,7 @@ select {
 }
 
 .status-chip.update-available {
+  cursor: pointer;
   color: #7a4b08;
   border-color: rgba(177, 111, 19, 0.24);
   background: rgba(255, 244, 218, 0.98);
@@ -494,6 +501,97 @@ select {
   width: 0.95rem;
   height: 0.95rem;
   flex: 0 0 auto;
+}
+
+.update-guide {
+  width: 37rem;
+  padding: 1.4rem;
+  border: 1px solid var(--line);
+  border-radius: 1.25rem;
+  background: white;
+  box-shadow: 0 24px 70px rgba(16, 32, 63, 0.22);
+  color: var(--ink);
+  font-size: 0.94rem;
+  line-height: 1.5;
+}
+
+.update-guide::backdrop {
+  background: rgba(16, 32, 63, 0.3);
+}
+
+.update-guide header,
+.update-guide footer,
+.update-command {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.85rem;
+}
+
+.update-guide h2 {
+  margin: 0;
+  font: 600 1.45rem var(--font-display);
+}
+
+.update-guide header span,
+.update-guide .update-source {
+  font-size: 0.86rem;
+  color: #516486;
+}
+
+.update-guide strong,
+.update-guide code,
+.update-guide kbd {
+  color: var(--accent-strong);
+  font-family: var(--font-mono);
+}
+
+.update-command {
+  padding: 0.6rem 0.6rem 0.6rem 0.9rem;
+  background: var(--surface-muted);
+  border: 1px solid var(--line);
+  border-radius: 0.9rem;
+}
+
+.update-command code {
+  color: var(--ink);
+  font-size: 0.87rem;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
+.update-guide .primary-button,
+.update-guide .secondary-button,
+.update-guide a {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem;
+  font-size: 0.87rem;
+}
+
+.update-guide .primary-button,
+.update-guide .secondary-button {
+  flex: none;
+  min-width: 6rem;
+  padding: 0.55rem 0.8rem;
+  border-radius: 0.7rem;
+  box-shadow: var(--shadow-soft);
+}
+
+.update-source button {
+  cursor: pointer;
+  border: 0;
+  padding: 0;
+  color: var(--accent-strong);
+  background: transparent;
+  text-decoration: underline;
+  text-underline-offset: 0.18em;
+}
+
+.update-guide footer {
+  border-top: 1px solid var(--line);
+  padding-top: 1rem;
 }
 
 .workspace {

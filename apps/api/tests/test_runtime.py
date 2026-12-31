@@ -52,11 +52,12 @@ def test_static_app_serves_ui_and_api_without_public_docs_or_cors(frontend):
         assert client.get("/api/dashboard?venueId=venue").headers["cache-control"] == "no-store"
 
 
-def test_same_origin_login_and_logout_cannot_be_triggered_by_other_sites(frontend):
+@pytest.mark.parametrize("origin", ["http://127.0.0.1:9000", "null"])
+def test_same_origin_login_and_logout_cannot_be_triggered_by_other_sites(frontend, origin):
     gateway = Mock()
     gateway.authenticate.return_value = (object(), ViewerInfo(id="~SAC1", fullname="Test SAC"))
     with TestClient(create_app(gateway=gateway, static_dir=frontend), base_url=LOCAL) as client:
-        foreign = {"origin": "http://127.0.0.1:9000"}
+        foreign = {"origin": origin}
         assert client.post("/api/session/login", json=LOGIN, headers=foreign).status_code == 403
         gateway.authenticate.assert_not_called()
         login = client.post("/api/session/login", json=LOGIN, headers={"origin": LOCAL})
@@ -68,6 +69,19 @@ def test_same_origin_login_and_logout_cannot_be_triggered_by_other_sites(fronten
         assert client.get("/api/health").json()["activeSessions"] == 1
         assert client.post("/api/session/logout", headers={"origin": LOCAL}).status_code == 200
         assert client.get("/api/health").json()["activeSessions"] == 0
+
+
+@pytest.mark.parametrize("embedded", [False, True])
+def test_update_guide_uses_the_configured_notebook_mode(frontend, monkeypatch, embedded):
+    origin = "https://notebook.example"
+    monkeypatch.setenv("ARR_SAC_PUBLIC_ORIGIN", origin)
+    monkeypatch.setenv("ARR_SAC_EMBEDDED", "1" if embedded else "0")
+    monkeypatch.setattr("arr_sac_tool.updates.check_for_update", lambda: {"version": "4.1.0"})
+    with TestClient(create_app(static_dir=frontend), base_url=origin) as client:
+        expected = {"version": "4.1.0"}
+        if embedded:
+            expected["embedded"] = True
+        assert client.get("/api/version/latest").json() == expected
 
 
 @pytest.mark.parametrize("embedded", [True, False])
