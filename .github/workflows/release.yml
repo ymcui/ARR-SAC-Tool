@@ -2,9 +2,19 @@ name: Verify and package ARR SAC Tool
 
 on:
   pull_request:
+    # Only skip the root README and its screenshots. Keep the logo in CI.
+    paths: &ci-paths
+      - '**'
+      - '!README.md'
+      - '!assets/**/*.png'
+      - '!assets/**/*.jpg'
+      - '!assets/**/*.jpeg'
+      - '!assets/**/*.webp'
+      - 'assets/logo.png'
   push:
     branches: [main]
     tags: ['v*']
+    paths: *ci-paths
   workflow_dispatch:
 
 permissions:
