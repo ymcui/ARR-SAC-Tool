@@ -2,6 +2,19 @@
 
 All notable user-facing changes are documented here.
 
+## [4.1.0] - 2026-12-31
+
+ARR SAC Tool v4.1.0 adds PyPI distribution alongside GitHub Releases. You can install or upgrade the dashboard without downloading the wheel by hand.
+
+### What's new
+
+- Select **Update available** to compare versions, read release notes and copy an upgrade command. If PyPI does not have the advertised version yet, choose **Use GitHub instead**.
+- In Colab, the update guide links to the notebook for the new release and explains which cells to run.
+
+### Fixed
+
+- Safari can now sign in and out when the dashboard opens from a link that suppresses the referrer.
+
 ## [4.0.0] - 2026-12-29
 
 ARR SAC Tool v4.0.0 ships as a Python wheel with the web interface included. No Node.js, npm, or Git required.

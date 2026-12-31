@@ -6,7 +6,7 @@ build-backend = "hatchling.build"
 name = "arr-sac-tool"
 dynamic = ["version", "dependencies"]
 description = "Local OpenReview dashboard for ARR and commitment-stage Senior Area Chairs"
-readme = "README.md"
+readme = "PYPI.md"
 requires-python = ">=3.9"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
@@ -33,5 +33,5 @@ packages = ["apps/api/arr_sac_tool"]
 "apps/web/dist" = "arr_sac_tool/static"
 
 [tool.hatch.build.targets.sdist]
-include = ["/apps/api/arr_sac_tool", "/apps/api/requirements.txt", "/package.json", "/README.md", "/LICENSE"]
+include = ["/apps/api/arr_sac_tool", "/apps/api/requirements.txt", "/package.json", "/README.md", "/PYPI.md", "/LICENSE"]
 artifacts = ["/apps/web/dist/**"]

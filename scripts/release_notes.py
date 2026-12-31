@@ -28,8 +28,12 @@ def main():
     wheel = f"arr_sac_tool-{version}-py3-none-any.whl"
     print(notes.strip().replace("\n### ", "\n## "))
     print("\n## Install or upgrade\n")
-    print(f"Download `{wheel}` from **Assets** below.\n")
-    print(f"```bash\npython -m pip install --upgrade ./{wheel}\narr-sac-tool\n```")
+    print("Stop the dashboard with `Ctrl+C` before upgrading. "
+          f"Once [v{version} is available on PyPI](https://pypi.org/project/arr-sac-tool/{version}/), "
+          "install or upgrade to the latest version in the same Python environment.\n")
+    print("```bash\npython -m pip install -U arr-sac-tool\narr-sac-tool\n```")
+    print(f"\nTo install **{tag}** directly from GitHub, run\n")
+    print(f"```bash\npython -m pip install -U https://github.com/ymcui/ARR-SAC-Tool/releases/download/{tag}/{wheel}\narr-sac-tool\n```")
     print(f"\nSee the [README](https://github.com/ymcui/ARR-SAC-Tool/blob/{tag}/README.md) for details.")
 
 

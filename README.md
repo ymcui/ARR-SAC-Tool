@@ -5,14 +5,14 @@
     <a href="./LICENSE"><img src="https://img.shields.io/github/license/ymcui/ARR-SAC-Tool" alt="License" /></a>
     <a href="#requirements"><img src="https://img.shields.io/badge/Python-3.9%2B-3776AB?logo=python&amp;logoColor=white" alt="Python 3.9+" /></a>
     <a href="https://github.com/ymcui/ARR-SAC-Tool/commits/main/"><img src="https://img.shields.io/github/last-commit/ymcui/ARR-SAC-Tool" alt="Last Commit" /></a>
-    <a href="https://colab.research.google.com/github/ymcui/ARR-SAC-Tool/blob/v4.0.0/notebooks/arr_sac_tool.ipynb"><img src="https://colab.research.google.com/assets/colab-badge.svg" alt="Open in Colab" /></a>
+    <a href="https://colab.research.google.com/github/ymcui/ARR-SAC-Tool/blob/v4.1.0/notebooks/arr_sac_tool.ipynb"><img src="https://colab.research.google.com/assets/colab-badge.svg" alt="Open in Colab" /></a>
     <br><br>
 </div>
 
 A dashboard for Senior Area Chairs (SACs) during ACL Rolling Review (ARR) and the commitment stage of supported conferences. By default, it runs on your own computer.
 
 > [!NOTE]
-> **New in v4.0** — The Python wheel includes the web interface. No Node.js, npm, or Git required. All users are recommended to upgrade.
+> **New in v4.1** — Copy an upgrade command from **Update available** or open the matching notebook in Colab. The wheel includes the web interface. No Node.js, npm, or Git required.
 
 💻 What You Can Monitor:
 - Per-paper status, scores, comments, and analytics
@@ -43,12 +43,20 @@ A dashboard for Senior Area Chairs (SACs) during ACL Rolling Review (ARR) and th
 
 ### Install or upgrade
 
-1. If the dashboard is running, stop it with `Ctrl+C` first.
+Stop the dashboard with `Ctrl+C` before upgrading. Use the same Python environment you used to install it.
 
-2. Download the latest `.whl` file on the [latest GitHub release](https://github.com/ymcui/ARR-SAC-Tool/releases/latest) page. For example, the wheel for v4.0.0 is `arr_sac_tool-4.0.0-py3-none-any.whl`. To install it, run
+Once the [official PyPI package](https://pypi.org/project/arr-sac-tool/) is published by
+[`ymcui/ARR-SAC-Tool`](https://github.com/ymcui/ARR-SAC-Tool/releases/latest), use the same command for installation and upgrades:
 
 ```bash
-python -m pip install --upgrade ./arr_sac_tool-4.0.0-py3-none-any.whl
+python -m pip install -U arr-sac-tool
+```
+
+If the release is not yet on PyPI, use the wheel link in the [latest GitHub release](https://github.com/ymcui/ARR-SAC-Tool/releases/latest).
+You can also install a downloaded wheel from its directory, for example:
+
+```bash
+python -m pip install -U ./arr_sac_tool-4.1.0-py3-none-any.whl
 ```
 
 ### Run
@@ -63,7 +71,7 @@ To stop the dashboard, press `Ctrl+C` in the terminal.
 
 ## Update the Dashboard
 
-When a new version is released, you’ll see an **Update available** notice at the top of the dashboard. Click it to open the GitHub release page, then download and [install the new `.whl` file](#install-or-upgrade).
+When a new version is released, you’ll see an **Update available** notice at the top of the dashboard. Click it to copy the upgrade command or view the release notes. If the version is not yet on PyPI, choose **Use GitHub instead** to copy a command for that release. Stop the dashboard, run the command in the same Python environment, then start `arr-sac-tool` again.
 
 ## Latest Supported Venues
 
@@ -171,7 +179,9 @@ To rank papers offline, click **Export XLSX** on the **Papers** page. The workbo
 
 ## Running In Colab (not recommended)
 
-For temporary access, use the [ARR SAC Tool in Colab notebook](https://colab.research.google.com/github/ymcui/ARR-SAC-Tool/blob/v4.0.0/notebooks/arr_sac_tool.ipynb).
+For temporary access, use the [ARR SAC Tool in Colab notebook](https://colab.research.google.com/github/ymcui/ARR-SAC-Tool/blob/v4.1.0/notebooks/arr_sac_tool.ipynb).
+
+To update in Colab, sign out and run **Stop**. Open the notebook linked from **Update available** and run **Install** and **Start** there.
 
 ## Privacy
 

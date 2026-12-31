@@ -930,11 +930,12 @@ describe("DashboardShell", () => {
     expect(screen.queryByLabelText("0 comments")).not.toBeInTheDocument();
   });
 
-  it("keeps credentials, venue discovery and dashboard requests on the page origin", async () => {
+  it("keeps login, venue discovery, dashboard and logout requests on the page origin", async () => {
     const fetchMock = createFetchMock(
       createResponse(dashboardFixture.viewer),
       discovery(),
-      createResponse(dashboardFixture)
+      createResponse(dashboardFixture),
+      createResponse({ status: "ok" })
     );
 
     vi.stubGlobal("fetch", fetchMock);
@@ -945,14 +946,24 @@ describe("DashboardShell", () => {
     await signIn(user);
 
     expect(await screen.findByRole("button", { name: "42" })).toBeInTheDocument();
+    await openAccountMenu(user);
+    await user.click(screen.getByRole("button", { name: "Logout" }));
+    await user.click(screen.getByRole("button", { name: "Confirm logout" }));
+    expect(await screen.findByRole("region", { name: "Sign in" })).toBeVisible();
 
     const requests = appFetchCalls(fetchMock);
     expect(requests[0][0]).toBe("/api/session/login");
     expect(requests[1][0]).toBe("/api/session/venues");
     expect(requests[2][0]).toMatch(/^\/api\/dashboard\?/);
     expect(requests[2][0]).toContain("refresh=0");
+    expect(requests[3][0]).toBe("/api/session/logout");
     for (const [, init] of requests) {
-      expect(init).toMatchObject({ mode: "same-origin", credentials: "include", cache: "no-store" });
+      expect(init).toMatchObject({
+        mode: "same-origin",
+        referrerPolicy: "same-origin",
+        credentials: "include",
+        cache: "no-store"
+      });
     }
   });
 
@@ -2114,10 +2125,10 @@ describe("DashboardShell", () => {
     expect(screen.queryByRole("button", { name: /reopen access warning/i })).not.toBeInTheDocument();
   });
 
-  it("shows an update notice for a newer published version", async () => {
+  async function openUpdateGuide(embedded?: boolean) {
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       if (String(input) === LATEST_VERSION_URL) {
-        return createResponse({ version: "99.0.0" });
+        return createResponse({ version: "99.0.0", embedded });
       }
 
       throw new Error(`Unexpected fetch call: ${String(input)}`);
@@ -2126,11 +2137,59 @@ describe("DashboardShell", () => {
 
     render(createElement(DashboardShell));
 
-    expect(
-      await screen.findByRole("link", {
-        name: /update available: local version v.+latest version v99\.0\.0/i
-      })
-    ).toHaveAttribute("href", "https://github.com/ymcui/ARR-SAC-Tool/releases/tag/v99.0.0");
-    expect(screen.getByText("Update available: v99.0.0")).toBeInTheDocument();
+    const user = userEvent.setup();
+    const trigger = await screen.findByRole("button", {
+      name: /update available: local version v.+latest version v99\.0\.0/i
+    });
+    expect(trigger).toHaveTextContent("Update available: v99.0.0");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+
+    // jsdom does not implement the native dialog methods.
+    const guide = document.querySelector("dialog")!;
+    guide.showModal = () => { guide.open = true; };
+    guide.close = () => {
+      guide.open = false;
+      guide.dispatchEvent(new Event("close"));
+    };
+
+    await user.click(trigger);
+    const dialog = within(screen.getByRole("dialog", { name: "Update ARR SAC Tool" }));
+    expect(dialog.getByRole("link", { name: "View release notes" })).toHaveAttribute(
+      "href", "https://github.com/ymcui/ARR-SAC-Tool/releases/tag/v99.0.0"
+    );
+    return { dialog, user, trigger, fetchMock };
+  }
+
+  it("requires the advertised version or newer and offers the exact GitHub wheel", async () => {
+    const { dialog, user, trigger, fetchMock } = await openUpdateGuide();
+    const pipCommand = 'python -m pip install -U "arr-sac-tool>=99.0.0"';
+    await user.click(dialog.getByRole("button", { name: "Copy" }));
+    expect(await navigator.clipboard.readText()).toBe(pipCommand);
+    expect(dialog.getByText("Copied")).toBeInTheDocument();
+
+    await user.click(dialog.getByRole("button", { name: "Use GitHub instead" }));
+    await user.click(dialog.getByRole("button", { name: "Copy" }));
+    expect(await navigator.clipboard.readText()).toBe(
+      "python -m pip install -U https://github.com/ymcui/ARR-SAC-Tool/releases/download/v99.0.0/arr_sac_tool-99.0.0-py3-none-any.whl"
+    );
+
+    await user.click(dialog.getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    await user.click(trigger);
+    expect(dialog.getByText(pipCommand)).toBeInTheDocument();
+    vi.spyOn(navigator.clipboard, "writeText").mockRejectedValueOnce(new Error("Denied"));
+    await user.click(dialog.getByRole("button", { name: "Copy" }));
+    expect(dialog.getByRole("status")).toHaveTextContent("copy it manually");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("links to the matching Colab notebook without offering local install commands", async () => {
+    const { dialog, fetchMock } = await openUpdateGuide(true);
+    expect(dialog.getByRole("link", { name: /open v99\.0\.0 in colab/i })).toHaveAttribute(
+      "href", "https://colab.research.google.com/github/ymcui/ARR-SAC-Tool/blob/v99.0.0/notebooks/arr_sac_tool.ipynb"
+    );
+    expect(dialog.queryByText(/Ctrl\+C|pip install/i)).not.toBeInTheDocument();
+    expect(dialog.queryByRole("button", { name: /Copy|Use GitHub/i })).not.toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 });
