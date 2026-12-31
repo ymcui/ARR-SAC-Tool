@@ -2,6 +2,7 @@
     <img src="./assets/logo.png" width="420" alt="ARR SAC Tool" />
     <br><br>
     <a href="https://github.com/ymcui/ARR-SAC-Tool/releases/latest"><img src="https://img.shields.io/github/v/release/ymcui/ARR-SAC-Tool?label=version" alt="Release Version" /></a>
+    <a href="https://pypi.org/project/arr-sac-tool/"><img src="https://img.shields.io/pypi/v/arr-sac-tool?label=PyPI&amp;logo=pypi&amp;logoColor=white" alt="PyPI version" /></a>
     <a href="./LICENSE"><img src="https://img.shields.io/github/license/ymcui/ARR-SAC-Tool" alt="License" /></a>
     <a href="#requirements"><img src="https://img.shields.io/badge/Python-3.9%2B-3776AB?logo=python&amp;logoColor=white" alt="Python 3.9+" /></a>
     <a href="https://github.com/ymcui/ARR-SAC-Tool/commits/main/"><img src="https://img.shields.io/github/last-commit/ymcui/ARR-SAC-Tool" alt="Last Commit" /></a>
@@ -28,28 +29,17 @@ A dashboard for Senior Area Chairs (SACs) during ACL Rolling Review (ARR) and th
 ## Requirements
 
 - An OpenReview account with the appropriate role and paper assignments for your venue. Sign-in requiring MFA is not supported.
-- [Python](https://www.python.org/downloads/) 3.9 or newer with pip (**Python 3.12 recommended**).
-
-<details>
-<summary>Troubleshooting</summary>
-
-- On Python 3.13 or newer, `editdistance` may require a C++ compiler.
-- If `arr-sac-tool` is not found, try `python -m arr_sac_tool`.
-- If port 8000 is busy, use `arr-sac-tool --port 8080`.
-
-</details>
+- [Python](https://www.python.org/downloads/) 3.9 or newer with pip (**Python 3.12 recommended**). On Python 3.13 or newer, `editdistance` may require a C++ compiler.
 
 ## Quick start
 
 ### Install
 
-Once the [official PyPI package](https://pypi.org/project/arr-sac-tool/) is available, run this command in a terminal.
+In a terminal, install ARR SAC Tool from [PyPI](https://pypi.org/project/arr-sac-tool/).
 
 ```bash
 python -m pip install arr-sac-tool
 ```
-
-If the package isn’t on PyPI yet, follow the installation instructions in the [latest GitHub release](https://github.com/ymcui/ARR-SAC-Tool/releases/latest).
 
 ### Run
 
@@ -59,6 +49,9 @@ arr-sac-tool
 
 Keep the terminal open. If your browser doesn’t open automatically, go to [http://127.0.0.1:8000](http://127.0.0.1:8000). Sign in with your OpenReview account.
 
+- If `arr-sac-tool` is not found, try `python -m arr_sac_tool`.
+- If port `8000` is busy, use `arr-sac-tool --port 8080`.
+
 ### Upgrade
 
 When a new version is available, look for the yellow **Update available** button near the SAC Tool logo.
@@ -67,9 +60,9 @@ When a new version is available, look for the yellow **Update available** button
     <img src="./assets/update-available.png" width="750" alt="Example dashboard header with the yellow Update available button to the right of the ARR venue label" />
 </p>
 
-Click the button to read the release notes or copy the upgrade command. If the new version isn’t on PyPI yet, choose **Use GitHub instead**.
+Click the button to read the release notes or copy the upgrade command. To install directly from GitHub, choose **Use GitHub instead**.
 
-Stop the dashboard with `Ctrl+C`. In the same terminal, run the copied command or use the following command to install the latest PyPI release.
+Stop the dashboard with `Ctrl+C`. In the same terminal, run the copied command or the PyPI command below.
 
 ```bash
 python -m pip install -U arr-sac-tool
